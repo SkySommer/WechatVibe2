@@ -1,0 +1,30 @@
+.wv-net {font-size:13px; line-height:1.65; color:var(--text-main); overflow-wrap:anywhere; container-type:inline-size}
+.wv-net .net-main {display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:16px}
+.wv-net .net-frame,.wv-net aside,.wv-net .net-info {border:1px solid var(--border-color); border-radius:14px; padding:12px; background:var(--bg-bubble-left)}
+.wv-net .net-frame {padding:0; overflow:hidden; background:radial-gradient(ellipse at 50% 40%, #24b28212,transparent 75%), radial-gradient(var(--border-subtle) .8px, transparent .8px) 0 0 / 18px 18px}
+.wv-net .net-frame svg {display:block; width:100%; height:auto; max-height:49vh; touch-action:none; cursor:grab;user-select:none}
+.wv-net .net-edge,.wv-net .net-dot {cursor:pointer; transition:opacity .15s}
+.wv-net .net-edge:hover {color:#e19720!important}
+.wv-net .net-dot:hover circle {stroke-width:9}
+.wv-net .net-name {fill:var(--text-main); font-size:14px; paint-order:stroke; stroke:var(--bg-chat); stroke-width:4px}
+.wv-net .net-bar,.wv-net .net-legend {display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 12px}
+.wv-net strong {font-size:14px}
+.wv-net .net-bar strong {margin-right:auto}
+.wv-net .net-bar input {width:62px; padding:5px; background:transparent;color:inherit; border:1px solid var(--border-color);border-radius:6px}
+.wv-net .net-info {margin:10px 0}
+.wv-net .net-legend span {padding-left:6px}
+.wv-net button {background:transparent; color:inherit; font-size:13px; border:0; border-radius:6px; cursor:pointer; text-align:left; padding:5px}
+.wv-net .net-bar button {min-width:30px; text-align:center; background:var(--bg-search)}
+.wv-net aside strong {display:block; margin:6px 0}
+.wv-net aside button+strong {margin-top:20px}
+.wv-net aside button {display:grid; gap:6px; grid-template-columns:auto minmax(0,1fr) auto; width:100%; align-items:center}
+.wv-net aside button span:first-child {font-size:11px; opacity:.65; font-variant-numeric:tabular-nums}
+.wv-net aside b {color:#18a972}
+.wv-net .net-info button,.wv-net aside button span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; max-width:100%}
+.wv-net button:hover {background:#17b07626}
+.wv-net small {font-size:12px; opacity:.75}
+@container (max-width:720px){.wv-net .net-main {grid-template-columns:minmax(0,1fr)}}
+
+.wv-net .net-info {margin:10px 0}
+.wv-net p {margin:4px 0}
+.wv-net aside {align-self:start}
