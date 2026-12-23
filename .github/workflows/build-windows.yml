@@ -89,6 +89,9 @@ jobs:
       - name: TypeScript, Node, scripts and Python regression suites
         run: npm test 2>&1 | Tee-Object ci-reports/tests.log
       - name: Laya offline inference
+        timeout-minutes: 10
+        env:
+          WECHATVIBE_TEST_CPU: '1'
         run: npm run test:model 2>&1 | Tee-Object ci-reports/model.log
       - name: Synthetic Chromium UI tests in isolated environment
         run: |

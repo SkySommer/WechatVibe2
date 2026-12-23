@@ -30,7 +30,7 @@ Get-FileHash -Algorithm SHA256 -Path .\WechatVibe-Plus-*.zip
 
 工作流使用 windows-2022 x64、Node 24.11.1 和 Python 3.14。npm ci 执行 Electron 安装钩子。项目虚拟环境按锁文件用 --no-deps 安装，WECHATVIBE_PYTHON 与 PATH 指向该环境，Node LICENSE 使用仓库固定副本。缓存 npm、pip 下载及 Laya 和 OpenCode 文件。原安装器再次校验模型及助手文件。即使只要标准版，原始暂存流程仍要求完整模型。
 
-npm test 已包含 typecheck、Node 群分析用例、脚本和 Python 回归。随后执行本地模型推理及独立 Playwright 环境中的合成聊天交互测试。npm run build:portable 内部重建助手 UI。scripts/windows_ci.py 只接受本次新增且验证报告一致的唯一 build-* 目录。原脚本比对暂存与最终树、脚本哈希和 app.asar，辅助脚本检查 x64、运行时、资源及群分析文件。scripts/build-windows-release.py 检查私有文件、内部版本、ZIP 结构与 CRC，默认剔除 .models，加 --with-model 时验证完整模型。仅上传分发包、校验和与指定报告。
+npm test 已包含 typecheck、Node 群分析用例、脚本和 Python 回归。随后使用原生 CPU 推理接口执行本地模型测试（限时 10 分钟）及独立 Playwright 环境中的合成聊天交互测试。npm run build:portable 内部重建助手 UI。scripts/windows_ci.py 只接受本次新增且验证报告一致的唯一 build-* 目录。原脚本比对暂存与最终树、脚本哈希和 app.asar，辅助脚本检查 x64、运行时、资源及群分析文件。scripts/build-windows-release.py 检查私有文件、内部版本、ZIP 结构与 CRC，默认剔除 .models，加 --with-model 时验证完整模型。仅上传分发包、校验和与指定报告。
 
 ## 常见问题
 
