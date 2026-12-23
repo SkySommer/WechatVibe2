@@ -44,3 +44,8 @@
 第五轮 [51444903029](https://github.com/SkySommer/WechatVibe2/actions/runs/51444903029) 在 Windows Server 2022 x64 成功。构建提交 3d74cdf0ce9f31d8308f4a8e97302111d7123933。npm test 通过（Node 829 项、12 组脚本、Python 套件含原有 2 项条件跳过），本地 Laya CPU 推理、Chromium 合成 UI 测试通过。Linux 单独运行 test_real_backend.py 的 3 项账号状态问题未在 Windows 重现。
 
 已验证 WechatVibe.exe、8,251 个暂存清单文件、双版本 ZIP 和 SHA256，四项 Artifact 已上传，保留 30 天。未在实际 Windows 10/11 桌面启动客户端，未发布 Release。见 [PR #2](https://github.com/SkySommer/WechatVibe2/pull/2)。
+
+## 缓存兼容与增量分析
+
+- 审查确认原版 .local/real-client-data 按账号 SHA-256 命名 SQLite。结果按会话、消息 ID、分析版本隔离。profile_state_v1 和 batch_progress_v1 保留情绪、意图、好感度、六维与 MBTI 累计证据；API 的标签、画像、分片账本分别按来源、协议修订、成员和分类器版本区分，画像保留 highwater、after、resume 和分片进度。保护密钥在 .local/real-client-runtime，原地升级沿用原更新器的 .local 搬迁和模型校验。
+- 第一阶段完成关系增量计算及话题增量分类。17 项合成 Node 测试通过，包括重叠分页、同名变化、部分批次追加与跨批热点合并。下一阶段接入持久化和首次导入。

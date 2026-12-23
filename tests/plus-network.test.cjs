@@ -42,3 +42,21 @@ test('网络：独立社群、无发言与错误模型格式',async()=>{
   assert.deepEqual(compute([],[]).nodes,[])
   await assert.rejects(analyze({network,members:people,ask:async()=>({summary:42})}),/格式/)
 })
+
+test('网络：按任意边界追加与全量完全一致，保留有向样本、同分排序和讨论参与状态',async()=>{
+  const {compute}=await source
+  const messages=[
+    msg(1,'a'),msg(2,'b'),msg(3,'a'),msg(4,'a','c'),msg(5,'b','c'),
+    msg(6,'c','a'),msg(7,'b','a'),msg(8,'a','b'),msg(9,'c','b'),
+    ...Array.from({length:10},(_,i)=>msg(10+i,'b','c')),
+    msg(20,'c',null,['b']),msg(84,'a'),msg(85,'b'),msg(86,'a')
+  ]
+  const full=compute(messages,people)
+  for(let i=0;i<=messages.length;i++){
+    const old=messages.slice(0,i)
+    const previous={network:compute(old,people),messages:old.slice(-2)}
+    const snapshot=structuredClone(previous)
+    assert.deepEqual(compute(messages.slice(i),people,previous),full)
+    assert.deepEqual(previous,snapshot)
+  }
+})

@@ -1,15 +1,37 @@
 // Each message can address several people, but counts only once per recipient.
-export function compute(input, members) {
-  const messages = input.some((m, i) => i && m.time < input[i-1].time)
+// For an append-only delta, keep the prior two turns for the ABA rule and
+// continue the open discussion. The worker invalidates out-of-order deltas.
+export function compute(input, members, previous = null) {
+  const prior = previous?.network
+  if (prior && !input.length) return prior
+  const delta = input.some((m, i) => i && m.time < input[i-1].time)
     ? [...input].sort((a,b) => a.time-b.time) : input
-  const nodes = [...new Set([...members.map(m => m.id), ...messages.map(m => m.user)])]
-    .map((id,i) => ({id, index:i, incoming:0, outgoing:0, starts:0, reach:0,
-      degree:0, weighted:0, between:0, rank:0, community:i, partners:[], posts:0}))
+  const history = previous ? previous.messages.slice(-2) : []
+  const messages = history.length ? history.concat(delta) : delta
+  const ids = new Set(members.map(m => m.id))
+  for (const m of delta) ids.add(m.user)
+  const nodes = (prior?.nodes || []).map(n => ({...n}))
+  const existing = new Set(nodes.map(n => n.id))
+  for (const id of ids) {
+    if (existing.has(id)) continue
+    const index = nodes.length
+    nodes.push({id, index, incoming:0, outgoing:0, starts:0, reach:0,
+      degree:0, weighted:0, between:0, rank:0, community:index, partners:[], posts:0})
+  }
   const byId = new Map(nodes.map(n => [n.id,n]))
   const adj = nodes.map(() => new Map())
-  const pairs = []
-  let starter, participants
-  for(let i=0;i<messages.length;i++){
+  // Restore insertion order before extending adjacency. It breaks ties for
+  // equal-strength partners, rankings and greedy community assignments.
+  const pairs = (prior?.pairs || []).map(p => ({...p,samples:p.samples.slice()})).sort((a,b)=>a.order-b.order)
+  for (const p of pairs) {
+    const a = byId.get(p.a).index, b = byId.get(p.b).index
+    adj[a].set(b,p)
+    adj[b].set(a,p)
+  }
+  let changed = nodes.length !== prior?.nodes.length
+  let starter = byId.get(prior?.discussion.starter)
+  let participants = new Set(prior?.discussion.participants)
+  for(let i=history.length;i<messages.length;i++){
     const m = messages[i], prev = messages[i-1], before = messages[i-2]
     const from = byId.get(m.user)
     from.posts++
@@ -33,9 +55,10 @@ export function compute(input, members) {
     for(const id of targets){
       const to = byId.get(id)
       if(!to || to===from) continue
+      changed = true
       let pair = adj[from.index].get(to.index)
       if(!pair){
-        pair = {a:from.id,b:to.id,ab:0,ba:0,count:0,mentions:0,replies:0,inferred:0,
+        pair = {order:pairs.length,a:from.id,b:to.id,ab:0,ba:0,count:0,mentions:0,replies:0,inferred:0,
           weight:0,mutual:0,samples:[],inferredAB:0,inferredBA:0}
         pairs.push(pair)
         adj[from.index].set(to.index,pair)
@@ -64,7 +87,12 @@ export function compute(input, members) {
       }
     }
   }
+  const discussion = {starter:starter?.id ?? null, participants:[...participants]}
+  if (!changed) return {...prior,nodes,discussion}
+  // Global metrics depend on the entire updated graph, never only the delta.
   for(const n of nodes){
+    n.between = 0
+    n.community = n.index
     const neighbors = adj[n.index]
     n.degree = neighbors.size / Math.max(1,nodes.length-1)
     n.partners = [...neighbors.keys()].sort((a,b) => neighbors.get(b).weight-neighbors.get(a).weight).map(i=>nodes[i].id)
@@ -80,7 +108,7 @@ export function compute(input, members) {
   }
   cluster(nodes,adj)
   const sampled = brandes(nodes,adj)
-  return {nodes,pairs:pairs.sort((a,b)=>b.count-a.count),sampled}
+  return {nodes,pairs:pairs.sort((a,b)=>b.count-a.count),sampled,discussion}
 }
 
 // Greedy local modularity optimization on the undirected weighted projection.
