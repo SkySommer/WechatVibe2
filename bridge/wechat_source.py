@@ -680,6 +680,9 @@ class WeChatSource:
 
     def _classified_content(self, db, local_type, content, compressed):
         kind_name, content = self._decoded_content(db, local_type, content, compressed)
+        return self._classify_decoded(local_type, kind_name, content)
+
+    def _classify_decoded(self, local_type, kind_name, content):
         quote = self._quoted_reply_title(content) if local_type == QUOTED_REPLY_TYPE else None
         kind, text = ("text", quote) if quote is not None else self.classifier(
             kind_name, content or f"[{kind_name}]")
@@ -705,21 +708,24 @@ class WeChatSource:
     def _render_row(self, db, user, item, contacts, own_user):
         record, shard, senders = item
         local_id, local_type, sender_id, created, content, compressed, server_id, seq = record
-        kind_name, kind, text = self._classified_content(db, local_type, content, compressed)
+        xml = None
+        if local_type == QUOTED_REPLY_TYPE and user.endswith("@chatroom"):
+            kind_name, xml = self._decoded_content(db, local_type, content, compressed)
+            kind_name, kind, text = self._classify_decoded(local_type, kind_name, xml)
+        else:
+            kind_name, kind, text = self._classified_content(db, local_type, content, compressed)
         if kind == "system":
             return None
         sender = senders.get(int(sender_id or 0), "")
         if not sender and not user.endswith("@chatroom"):
             sender = user
         reply = None
-        if local_type == QUOTED_REPLY_TYPE and user.endswith("@chatroom"):
-            _, xml = self._decoded_content(db, local_type, content, compressed)
-            if isinstance(xml, str):
-                try:
-                    root = ElementTree.fromstring(xml[max(0, xml.find("<msg")):].strip())
-                    reply = root.findtext(".//refermsg/chatusr") or root.findtext(".//refermsg/fromusr")
-                except ElementTree.ParseError:
-                    pass
+        if isinstance(xml, str):
+            try:
+                root = ElementTree.fromstring(xml[max(0, xml.find("<msg")):].strip())
+                reply = root.findtext(".//refermsg/chatusr") or root.findtext(".//refermsg/fromusr")
+            except ElementTree.ParseError:
+                pass
         contact = contact_display(contacts, sender)
         timestamp = int(created or 0)
         return {"id": message_id(str(db.account), user, shard,

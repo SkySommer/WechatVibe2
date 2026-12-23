@@ -5,6 +5,7 @@ import {
   ANALYSIS_VERSION,
   MODEL_LABEL,
   analyzeConversation,
+  configureAnalysisRuntime,
   configureModelDir,
   disposeAnalysisModel,
   prepareModel,
@@ -30,7 +31,9 @@ async function main(): Promise<void> {
   configureModelDir(path.resolve(process.env.LAYA_MODEL_DIR ?? path.join(process.cwd(), ".models", "laya")));
   const startedAt = Date.now();
   try {
-    const status = await prepareModel();
+    const status = process.env.WECHATVIBE_TEST_CPU === "1"
+      ? await configureAnalysisRuntime("cpu")
+      : await prepareModel();
     assert.equal(status.state, "ready", status.message);
     const result = await analyzeConversation({
       sessionId: "model-smoke",

@@ -1,4 +1,5 @@
 """Run with Python Playwright and Chromium. Never connects to a running client."""
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=root/"chatui"))
 Thread(target=server.serve_forever,daemon=True).start()
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=["--no-sandbox"])
+    browser = p.chromium.launch(executable_path="/usr/bin/chromium" if sys.platform == "linux" else None)
     page = browser.new_page(locale="zh-CN",viewport={"width":1280,"height":940})
     page.set_default_timeout(5000)
     errors = []

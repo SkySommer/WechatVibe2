@@ -22,9 +22,25 @@
 - npm run typecheck 通过。npm run test:node 829 项通过，含新增 11 项及十万条合成消息的统计测试。npm run test:scripts 12 组通过。
 - 在 bridge 下使用项目 Python 运行 python -m unittest test_group_plus test_result_store test_api_source_guard test_api_insights.ApiInsightTests，77 项通过。打包与运行时暂存脚本测试另有 11 项通过。新增文件均已列入打包清单。
 - Linux 下使用 Python Playwright 和 /usr/bin/chromium 运行 python tests/plus-ui.py 通过。覆盖原成员栏函数、日期空状态、拒绝授权、取消、格式失败重试、页签、筛选、卡片展开和定位回调。复跑会更新截图。
-- 完整 npm run test:python 因 wechatauto 依赖 Windows win32ui 中断。扩展运行 test_api_insights 时两个 ProfileOverviewCacheTests 也受该依赖影响。
-- 下一步在 GitHub Actions 手动运行 Windows x64 portable，下载并解压整个产物目录，启动 WechatVibe.exe。仍需在 Windows 验证打包启动、真实群聊的引用和头像、跳转、加密缓存和选定模型的输出。尚未运行云端构建或生成 exe。
+- Linux 完整 npm run test:python 因 wechatauto 依赖 Windows win32ui 中断。扩展运行 test_api_insights 时两个 ProfileOverviewCacheTests 也受该依赖影响。
+- 下一步按 [Windows 构建说明](windows-build.md) 解压并启动 WechatVibe.exe。仍需在 Windows 10/11 验证桌面启动、真实群聊的引用和头像、跳转、加密缓存和选定模型的输出。
 
 ## 版本管理
 
 本轮在 SkySommer/WechatVibe2 的 codex/group-plus 分支整理 M1–M6 的已有改动，以同仓库 main 为 PR 目标。提交前复跑 TypeScript、11 项群分析 Node 测试、2 项桥接测试和 Chromium 交互测试，均通过。后续每个重要阶段检查差异、运行相关测试、更新本文档、提交并推送独立分支，核对远端 SHA 和同一 Fork 内的 PR。未经指示不合并。
+
+## Windows 云端构建
+
+在 codex/windows-exe 分支将简版工作流替换为 Build Windows EXE。复用原打包及发布脚本，单次构建生成标准版和可选完整版。actionlint 1.7.9、29 项构建相关测试及合成 Chromium 交互验证通过。云端运行结果另行记录。
+
+首轮 Windows 运行 51441432930 已通过环境与下载步骤，在更新交接路径测试失败。改用 Runner 的规范临时目录，保留原路径安全检查及断言。
+
+第二轮 51441943106 通过交接测试，发现群引用消息重复解码。复用已解码的内容，不改变引用作者、消息输出或测试断言。原失败用例和 2 项群分析桥接测试在本机通过。
+
+第三轮 51442655067 发现助手合成 SQLite 测试依赖原有的三元组分类接口。保留该接口，仅在群引用分支复用解码结果。两个原失败用例及群分析测试均通过。
+
+第四轮 51443133531 的 Windows npm test 通过，自动选择推理设备的离线烟雾测试长时间未结束。云端测试改为显式 CPU 并设置 10 分钟失败上限，保留全部断言。actionlint、类型检查及 39 项模型相关测试通过。
+
+第五轮 [51444903029](https://github.com/SkySommer/WechatVibe2/actions/runs/51444903029) 在 Windows Server 2022 x64 成功。构建提交 3d74cdf0ce9f31d8308f4a8e97302111d7123933。npm test 通过（Node 829 项、12 组脚本、Python 套件含原有 2 项条件跳过），本地 Laya CPU 推理、Chromium 合成 UI 测试通过。Linux 单独运行 test_real_backend.py 的 3 项账号状态问题未在 Windows 重现。
+
+已验证 WechatVibe.exe、8,251 个暂存清单文件、双版本 ZIP 和 SHA256，四项 Artifact 已上传，保留 30 天。未在实际 Windows 10/11 桌面启动客户端，未发布 Release。见 [PR #2](https://github.com/SkySommer/WechatVibe2/pull/2)。
