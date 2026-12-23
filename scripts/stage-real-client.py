@@ -23,6 +23,7 @@ SCRIPTS = (
     "advisor-companion.cjs", "advisor-preload.cjs",
 )
 BRIDGE = (
+    "group_plus.py",
     "account_api.py", "account_store.py", "account_pin_source.py", "conversation_selection.py",
     "account_leases.py", "process_lock.py", "payload_crypto.py", "payload_recovery.py", "installation_gate.py",
     "api_pool.py", "guidance_contracts.py",
@@ -62,6 +63,9 @@ MODEL_PINS = {name: (entry["bytes"], entry["sha256"])
 if _model_manifest.get("schema") != 1 or set(MODEL_FILES) != set(MODEL_PINS):
     raise RuntimeError("pinned model manifest differs from stage allowlist")
 PUBLIC_FILES = (
+    "chatui/plus/index.js", "chatui/plus/worker.js", "chatui/plus/base.css",
+    "chatui/plus/network.js", "chatui/plus/network.css", "chatui/plus/topics.js",
+    "chatui/plus/topics.css", "chatui/plus/roles.js", "chatui/plus/fun.js", "chatui/plus/cards.css",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "chatui/index.html",
     "chatui/app.js", "chatui/message-labels.js", "chatui/message-insight-adapters.js", "chatui/view-state.js", "chatui/style.css", "chatui/kaomoji.js",
     "chatui/data/analysis-catalog.json", "chatui/assets/wechatvibe-icon.png",
