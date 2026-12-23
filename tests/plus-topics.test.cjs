@@ -1,0 +1,39 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const lib = import("../chatui/plus/topics.js");
+const messages = Array.from({length:51}, (_,i)=>({id:"m"+i,time:i*60000,user:i%2?"a":"b",text:"聚餐 电影"}));
+
+test("话题去重、无效编号和缺失归类、真实引用",async()=>{
+  const {parseBatch,summarize}=await lib;
+  const rows=messages.slice(0,3);
+  const ai=parseBatch({topics:[{name:"饮食",ids:[1,1,2,9]},{name:"其他",ids:[2]}],
+    events:[{title:"聚餐",summary:"吃饭",ids:[2,1,1,9],quote:3}]},rows);
+  assert.deepEqual({...ai.labels},{m0:"饮食",m1:"饮食",m2:"未分类"});
+  const s=summarize(rows,ai);
+  assert.deepEqual(s.topics.map(t=>t.list.length),[2,1]);
+  assert.equal(s.events[0].source.id,"m0");
+  assert.equal(s.events[0].duration,60000);
+  assert.equal(s.events[0].participants.size,2);
+  assert.equal(s.terms.get("聚餐"),3);
+  assert.throws(()=>parseBatch({},rows));
+});
+
+test("分批保留上下文，成员筛选后趋势与总数一致",async()=>{
+  const {analyze,summarize}=await lib;
+  const chunks=[];
+  const ai=await analyze({messages,progress(){},async ask(key,instruction,data){
+    chunks.push(data);
+    const ids=data.消息.map(m=>m.编号);
+    return {topics:[{name:"生活",ids}],events:[{title:"聚餐",summary:"讨论",ids,quote:1}]};
+  }});
+  assert.equal(chunks.length,2);
+  assert.equal(chunks[1].前文.length,5);
+  assert.equal(chunks[1].消息.length,3);
+  assert.equal(Object.keys(ai.labels).length,51);
+  const s=summarize(messages,ai,"a");
+  assert.equal(s.total,25);
+  assert.equal(s.topics[0].bins.reduce((a,b)=>a+b),25);
+  assert.equal(s.events.length,1);
+  assert.equal(s.events[0].source.user,"a");
+  assert.equal(s.events[0].participants.size,1);
+});

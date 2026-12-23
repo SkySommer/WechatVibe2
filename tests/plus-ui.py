@@ -1,0 +1,137 @@
+"""Run with Python Playwright and Chromium. Never connects to a running client."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[1]
+server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=root/"chatui"))
+Thread(target=server.serve_forever,daemon=True).start()
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path="/usr/bin/chromium",args=["--no-sandbox"])
+    page = browser.new_page(locale="zh-CN",viewport={"width":1280,"height":940})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror",lambda e: (errors.append(e),print(e)))
+    page.route("**/preview",lambda route: route.fulfill(content_type="text/html",body=
+        '<meta charset=utf-8><link rel=stylesheet href="/style.css"><link rel=stylesheet href="/plus/base.css"><body class=theme-light>'))
+    page.goto("http://127.0.0.1:%s/preview" % server.server_port)
+    page.evaluate("""async () => {
+      const {openPlus}=await import('/plus/index.js');
+      const roster=['小满','阿柚','小鹿','林舟','许夏','老秦','梨子','橙子'].map((name,i)=>({id:String(i),name}));
+      const lines=['周六走山脊线，日出之前到。','山顶咖啡，谁带手冲壶？','带上相机，我来拍星空。','我带两只保温杯。','下山一起吃火锅吧！','我订靠窗那一桌。','这周游戏开黑吗？','今晚八点集合！'];
+      const topics=['山野徒步','咖啡与美食','摄影器材','周末组队'];
+      const labels={},messages=[],events=[];
+      const now=new Date();now.setHours(8,0,0,0);
+      for(let i=0;i<12;i++){
+        const ids=[];
+        const team=[[0,1,2],[3,4,5],[1,3,5],[5,6,7]][i%4];
+        for(let j=0;j<8+i%5;j++){
+          const a=team[j%3],b=team[(j+2)%3],id=String(messages.length);
+          ids.push(id);labels[id]=topics[i%4];
+          messages.push({id,senderId:String(a),replyToUser:j?String(b):null,historyCursor:id,
+            time:+now-(12-i)*86400000+j*16000,text:lines[a],type:'文本'});
+        }
+        events.push({title:['日出徒步路线敲定','山下火锅订座','星空拍摄准备','周五游戏开黑'][i%4],summary:'大家商量周末的集合地点与时间。',ids,quote:ids[1]});
+      }
+      const cards=roster.map(({id,name},i)=>({id,title:['追光领队','山顶咖啡师','星空收藏家','移动补给站','火锅外交官','靠窗席掌柜','开黑召集人','八点报时员'][i],
+        tags:[["果断","爱户外","有计划"],["细心","爱分享","咖啡控"],["好奇","细腻","浪漫"],["靠谱","周到","爱准备"],["爽快","热情","爱美食"],["主动","务实","细致"],["爱玩","积极","直率"],["守时","干脆","积极"]][i],
+        position:["领大家走进清晨的山里。","为山顶预留一杯热咖啡。","让每颗星星都进合照。","把队友的热水也装进背包。","用一顿火锅给徒步收尾。","负责把聚餐的想法落到座位上。","召集大家在游戏里碰面。","负责把今晚变成八点。"][i],
+        review:["太阳还没起床，路线已经定了。","海拔可以变，手冲不能少。","背包里装的是整片夜空。","一个人出发，带两个人的水。","下山的动力来自锅底。","菜单还没看，风景先订好了。","在线就是集合信号。","群聊里最短的倒计时。"][i],role:"组织活动",style:"简洁直接"}));
+      window.calls=[];
+      openPlus({name:'周末出逃计划 · 合成演示',roster,valid:()=>true,page:async()=>({messages}),locate:(cursor,id)=>window.hit=id,
+        model:'测试模型',ask:async ({key,data,approved})=>{
+          if(!approved) throw Error();
+          calls.push(key);
+          if(key==='network') return {summary:'阿柚和老秦串起了不同的讨论。'};
+          if(key==='roles') return {cards:data.map((p,index)=>({...cards[roster.findIndex(m=>m.name===p.昵称)],index,quote:0}))};
+          if(key==='topics-v1'){
+            const chunk=data.消息.map(x=>messages.find(m=>new Date(m.time).toLocaleString("zh-CN")===x.时间).id);
+            const indices=ids=>ids.map(i=>chunk.indexOf(i)+1).filter(Boolean);
+            return {topics:topics.map(name=>({name,ids:indices(chunk.filter(id=>labels[id]===name))})),
+              events:events.map(e=>({...e,ids:indices(e.ids),quote:chunk.indexOf(e.quote)+1}))};
+          }
+          if(key==='fun') return {speeches:data.奖项.map(([title])=>({
+            群聊话痨:'话筒交到手里，周末就有了安排。',群聊复读机:'这句话有自己的循环播放键。',话题发动机:'一句出发，群里的背包都收好了。',
+            最受关注成员:'群里最忙的路口，条条回复都经过这里。',高频互动搭档:'一人订座，一人备水，补给线闭环。'
+          })[title]||'给周末多添了一点热闹。'),comments:[],classics:[{label:'金句',index:0}],article:'从山顶到火锅，大家都在等周末。'};
+          throw Error(key);
+        }});
+    }""")
+    page.wait_for_selector(".net-dot")
+    assert page.evaluate("calls.length")==0
+    page.once("dialog",lambda d:d.dismiss())
+    page.click(".wp-ai")
+    assert page.evaluate("calls.length")==0
+    page.on("dialog",lambda d:d.accept())
+    for key,selector in zip(["network","roles","topics","fun"],[".net-dot",".pc-card",".pt-ring",".pc-card"]):
+        page.click(f'[data-tab={key}]')
+        page.click(".wp-ai")
+        page.wait_for_selector(selector)
+        page.wait_for_selector(".wp-ai:enabled")
+        assert "失败" not in page.inner_text('[role=status]')
+        assert page.inner_text(".wp-ai") == "本页 AI 分析"
+        page.wait_for_timeout(850)
+        assert page.eval_on_selector(".wp-body","e=>e.scrollWidth<=e.clientWidth+1")
+        page.screenshot(path=root/f"docs/assets/plus/{key}.png")
+        page.set_viewport_size({"width":720,"height":820})
+        page.evaluate("document.body.classList.remove('theme-light')")
+        assert page.eval_on_selector(".wp-body","e=>e.scrollWidth<=e.clientWidth+1")
+        if key=="roles":
+            page.screenshot(path=root/"docs/assets/plus/dark.png")
+        page.evaluate("document.body.classList.add('theme-light')")
+        page.set_viewport_size({"width":1280,"height":940})
+        if key=="network":
+            page.locator(".net-dot").first.dispatch_event("click")
+            page.locator(".net-edge").first.dispatch_event("click")
+        if key=="roles":
+            page.locator("summary").first.click()
+            assert page.locator("details[open]").count()==1
+        if key=="topics":
+            page.locator(".pt-row").first.click()
+            page.locator(".pt-controls select").select_option(index=1)
+        if key=="fun":
+            page.locator(".wp-tools select").select_option(index=1)
+            page.wait_for_selector(".pc-card")
+            page.locator(".pc-card button").first.click()
+            assert page.evaluate("typeof window.hit==='string'")
+    page.wait_for_selector(".wv-plus",state="detached")
+    # Test the production member toolbar against synthetic history and model responses.
+    js = (root/"chatui/app.js").read_text(encoding="utf-8")
+    page.add_script_tag(content=js[js.index("const byId ="):js.index("const text =")] +
+        js[js.index("function renderMembers("):js.index("function renderProfile(")] +
+        js[js.index("function historyResponseValid("):js.index("function historyUrl(")] + """
+        const chatState={currentAccount:"test",currentUser:"g@chatroom",view:"persona",sessions:new Map()};
+        const portraitState={groupMembers:[]};
+        const settingsState={modelSourceSnapshot:{mode:"api",sourceId:"test",api:{model:"测试"}}};
+        const cachedProfileFor=()=>null;
+        let attempt=0;
+        const api=async(path,opts,signal)=>{
+          if(path.startsWith('/api/history?')) return {account:"test",user:"g@chatroom",
+            messages:[{id:"10",senderId:"a",replyToUser:"b",time:Date.now(),text:"出发",historyCursor:"x"}]};
+          const args=JSON.parse(opts.body);
+          if(!args.approved || args.user!=="g@chatroom") throw Error();
+          if(++attempt===1) return new Promise((res,rej)=>signal.onabort=()=>rej(signal.reason));
+          if(attempt===2) return {};
+          return {summary:args.force?"已重试":"错误"};
+        };
+        document.body.insertAdjacentHTML("beforeend",'<div id="groupMemberTabs"></div>');
+        renderMembers({isGroup:true,members:[{id:"a",name:"小明"},{id:"b",name:"小王"}]});
+        """)
+    page.get_by_text("群聊分析",exact=True).click()
+    page.wait_for_selector(".net-edge")
+    page.click(".wp-ai")
+    page.click("[data-stop]")
+    page.get_by_text("已取消",exact=False).wait_for()
+    page.click(".wp-ai")
+    page.get_by_text("重试 AI 分析").click()
+    page.get_by_text("已重试").wait_for()
+    page.locator('input[type=date]').last.fill("2001-01-01")
+    page.locator('input[type=date]').first.fill("2001-01-01")
+    page.click("[data-load]")
+    page.get_by_text("该时段暂无记录",exact=False).wait_for()
+    assert page.locator(".wp-ai").is_disabled()
+    assert not errors
+    browser.close()
+server.shutdown()

@@ -1,0 +1,37 @@
+@import "./network.css";
+@import "./cards.css";
+@import "./topics.css";
+.wv-plus {
+  margin:auto; width:min(1240px,96vw); height:94vh; padding:0;
+  max-width:96vw; max-height:94vh; border:1px solid var(--border-color); border-radius:18px;
+  color:var(--text-main); background:var(--bg-chat); font-family:inherit; font-size:14px; line-height:1.55;
+  box-shadow:0 18px 70px #0004; -webkit-app-region:no-drag;
+}
+.wv-plus[open] {display:flex; flex-direction:column}
+.wv-plus::backdrop {background:#10192488}
+.wv-plus>header,.wv-plus nav,.wp-tools {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.wv-plus>header {padding:14px 20px; background:var(--bg-bubble-left); border-bottom:1px solid var(--border-color)}
+.wv-plus>header strong {font-size:17px; margin-right:auto; max-width:26%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.wv-plus>header button,.wp-tools>* {font:inherit; color:inherit; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-bubble-left); padding:6px 12px}
+.wv-plus button {cursor:pointer}
+.wv-plus button:disabled {opacity:.55; cursor:default}
+.wv-plus>header button {border:none; font-weight:600}
+.wv-plus>header button.current,.wp-tools .wp-ai {background:#087c58; color:white}
+.wv-plus>header [data-x] {margin-left:auto; font-size:20px}
+.wp-tools {padding:14px 20px 4px; font-size:13px}
+.wp-tools .wp-ai {margin-left:auto}
+.wv-plus>[role=status] {padding:4px 21px 12px; font-size:12px; opacity:.78}
+.wp-body {overflow:auto; padding:0 20px 20px; flex:1; min-height:0}
+body:not(.theme-light) .wp-tools input {color-scheme:dark}
+
+.wv-plus nav button:hover,.wp-tools button:not(.wp-ai):hover {background:var(--bg-session-hover); color:var(--text-main)}
+.wv-plus>header button.current:hover {background:#076c4e; color:white}
+.wp-tools button:disabled {pointer-events:none}
+@media(max-width:800px) {
+  .wv-plus>header {padding:8px 12px}
+  .wv-plus>header strong {max-width:75%}
+  .wv-plus nav {order:3; width:100%; gap:4px}
+  .wv-plus nav button,.wp-tools>* {padding:5px 7px}
+  .wp-tools {padding:8px 12px 4px; gap:5px}
+  .wp-body {padding:0 12px 12px}
+}

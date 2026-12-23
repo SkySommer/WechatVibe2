@@ -3392,6 +3392,41 @@ function renderMembers(profile) {
   overall.type = "button";
   overall.addEventListener("click", () => { closeMemberPicker(); if (portraitState.activeMember) void loadProfile(""); });
   members.appendChild(overall);
+  const plus = element("button", "member-chip", "群聊分析");
+  plus.type = "button";
+  plus.onclick = async () => {
+    const account = chatState.currentAccount, user = chatState.currentUser;
+    const source = settingsState.modelSourceSnapshot;
+    const sourceId = source.mode === "api" ? source.sourceId : undefined;
+    const valid = () => account === chatState.currentAccount && user === chatState.currentUser &&
+      chatState.view === "persona" && source.sourceId === settingsState.modelSourceSnapshot.sourceId;
+    const { openPlus } = await import("./plus/index.js");
+    if (!valid()) return;
+    openPlus({
+      name: chatState.sessions.get(user)?.name || "群聊分析", valid,
+      model: sourceId && (source.api?.model || "当前 API 模型"),
+      roster: portraitState.groupMembers.map(({id,name,avatar}) => {
+        const cached = cachedProfileFor(account,user,id,sourceId) || cachedProfileFor(account,user,id);
+        return {id,name,avatar,profile:cached && {traits:cached.traits,summary:cached.summary,
+          keywords:cached.keywords,mood:cached.mood}};
+      }),
+      async page(before,signal) {
+        const params = new URLSearchParams({account,user,limit:"200"});
+        if (before) params.set("before",before);
+        const page = await api("/api/history?" + params,{},signal);
+        historyResponseValid(page,account,user);
+        return page;
+      },
+      ask(body,signal) {
+        if (!valid()) throw Error();
+        return api("/api/group-plus",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
+      },
+      locate(cursor,id) {
+        if (valid()) { switchView("chat"); void jumpToHistory(cursor,id); }
+      }
+    });
+  };
+  members.appendChild(plus);
   if (portraitState.activeMember) members.appendChild(element("span", "member-current", portraitState.groupMembers.find(item => item.id === portraitState.activeMember)?.name || profile.name || portraitState.activeMember));
   const picker = element("div", "member-picker");
   const trigger = element("button", "member-picker-trigger", "选择成员");
