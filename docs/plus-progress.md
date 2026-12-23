@@ -28,3 +28,7 @@
 ## 版本管理
 
 本轮在 SkySommer/WechatVibe2 的 codex/group-plus 分支整理 M1–M6 的已有改动，以同仓库 main 为 PR 目标。提交前复跑 TypeScript、11 项群分析 Node 测试、2 项桥接测试和 Chromium 交互测试，均通过。后续每个重要阶段检查差异、运行相关测试、更新本文档、提交并推送独立分支，核对远端 SHA 和同一 Fork 内的 PR。未经指示不合并。
+
+## Windows 云端构建
+
+在 codex/windows-exe 分支将简版工作流替换为 Build Windows EXE。复用原打包及发布脚本，单次构建生成标准版和可选完整版。actionlint 1.7.9、29 项构建相关测试及合成 Chromium 交互验证通过。云端运行结果另行记录。
