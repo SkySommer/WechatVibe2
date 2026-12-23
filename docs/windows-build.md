@@ -3,7 +3,7 @@
 ## 运行工作流
 
 1. 进入 [SkySommer/WechatVibe2 的 Actions](https://github.com/SkySommer/WechatVibe2/actions)，选择 **Build Windows EXE**，点击 **Run workflow**。需要仓库写权限及启用 Actions。
-2. 在 **Use workflow from** 下选择分支。GitHub 按该分支的提交检出代码，分支中须存在新版工作流及辅助脚本。手动入口在该工作流进入默认分支后可用。合并前，推送到本 Fork 的 codex/windows-exe 分支且涉及工作流或 scripts/windows_ci.py 时，会自动验证两个包。
+2. 在 **Use workflow from** 下选择分支。GitHub 按该分支的提交检出代码，分支中须存在新版工作流及辅助脚本。手动入口在该工作流进入默认分支后可用。合并前，推送到本 Fork 的 codex/windows-exe 分支且涉及工作流、scripts/windows_ci.py 或 bridge/wechat_source.py 时，会自动验证两个包。
 3. 版本号可留空，默认取 package.json 的版本。也可输入 1.0.0 这样的三段数字，不带 v、前导零、预发布或路径字符。输入仅更改分发文件名。程序内部名称、版本、更新校验均沿用源码。
 4. 默认只生成标准版。勾选「同时生成含 Laya 模型的完整版」会额外生成完整版。点击运行后，在任务详情核对分支和提交。工作流只有读取仓库的权限，不签名、不发布 Release、不合并分支。
 

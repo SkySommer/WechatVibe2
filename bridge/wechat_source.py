@@ -683,7 +683,7 @@ class WeChatSource:
         quote = self._quoted_reply_title(content) if local_type == QUOTED_REPLY_TYPE else None
         kind, text = ("text", quote) if quote is not None else self.classifier(
             kind_name, content or f"[{kind_name}]")
-        return kind_name, kind, text
+        return kind_name, kind, text, content
 
     def _analyzable_counts(self, db, conn, table, sender_ids=None):
         """Count exactly the rendered text that portrait scanning can consume."""
@@ -697,7 +697,7 @@ class WeChatSource:
         counts = {}
         for sender_id, local_type, content, compressed in conn.execute(
                 f"SELECT real_sender_id,local_type,message_content,compress_content FROM {table} WHERE {where}", args):
-            _name, kind, text = self._classified_content(db, local_type, content, compressed)
+            _name, kind, text, _decoded = self._classified_content(db, local_type, content, compressed)
             if kind == "text" and isinstance(text, str) and text.strip():
                 counts[sender_id] = counts.get(sender_id, 0) + 1
         return counts
@@ -705,7 +705,7 @@ class WeChatSource:
     def _render_row(self, db, user, item, contacts, own_user):
         record, shard, senders = item
         local_id, local_type, sender_id, created, content, compressed, server_id, seq = record
-        kind_name, kind, text = self._classified_content(db, local_type, content, compressed)
+        kind_name, kind, text, xml = self._classified_content(db, local_type, content, compressed)
         if kind == "system":
             return None
         sender = senders.get(int(sender_id or 0), "")
@@ -713,7 +713,6 @@ class WeChatSource:
             sender = user
         reply = None
         if local_type == QUOTED_REPLY_TYPE and user.endswith("@chatroom"):
-            _, xml = self._decoded_content(db, local_type, content, compressed)
             if isinstance(xml, str):
                 try:
                     root = ElementTree.fromstring(xml[max(0, xml.find("<msg")):].strip())
