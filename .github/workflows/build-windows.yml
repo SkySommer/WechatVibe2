@@ -50,6 +50,11 @@ jobs:
       - name: Prepare x64 runtimes and validate version
         run: |
           New-Item -ItemType Directory -Path ci-reports
+          # The update handoff requires a canonical path, not a Windows 8.3 alias.
+          $tempRoot = node -p "require('node:fs').realpathSync.native(process.env.RUNNER_TEMP)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "TEMP=$tempRoot" >> $env:GITHUB_ENV
+          "TMP=$tempRoot" >> $env:GITHUB_ENV
           python scripts/windows_ci.py check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m venv .venv
