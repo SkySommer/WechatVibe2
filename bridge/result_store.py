@@ -122,6 +122,8 @@ class ResultStore:
             conn.execute("CREATE TABLE IF NOT EXISTS api_source_meta_v1 (account TEXT NOT NULL, "
                          "source_id TEXT NOT NULL, protocol TEXT NOT NULL, model TEXT NOT NULL, "
                          "PRIMARY KEY(account,source_id))")
+            conn.execute("CREATE TABLE IF NOT EXISTS group_plus_v1 (account TEXT, session TEXT, "
+                         "source_id TEXT, digest TEXT, payload TEXT, PRIMARY KEY(account,session,source_id,digest))")
             conn.execute("CREATE TABLE IF NOT EXISTS api_guidance_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, subject TEXT NOT NULL, "
                          "revision TEXT NOT NULL, scenario TEXT NOT NULL, analyze_self INTEGER NOT NULL, "
@@ -795,7 +797,7 @@ class ResultStore:
                                                   "WHERE account=? AND source_id=?",
                                                   (account, LOCAL_SOURCE_ID)).fetchone() is not None}]
             ids = {row[0] for row in conn.execute("SELECT source_id FROM api_source_meta_v1 WHERE account=?", (account,))}
-            for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1"):
+            for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1", "group_plus_v1"):
                 ids.update(raw.split(":", 1)[0] for (raw,) in conn.execute(
                     f"SELECT DISTINCT source_id FROM {table} WHERE account=?", (account,)))
             ids.update(row[0] for row in conn.execute("SELECT source_id FROM analysis_cache_suspended_v1 "
@@ -823,6 +825,17 @@ class ResultStore:
                                 "suspended": suspended})
         return sources
 
+    def group_plus_get(self, identity):
+        with self.connect() as conn:
+            row = conn.execute("SELECT payload FROM group_plus_v1 WHERE account=? AND session=? "
+                               "AND source_id=? AND digest=?", identity).fetchone()
+        return self.cipher.loads(row[0]) if row else None
+
+    def group_plus_save(self, identity, result):
+        payload = self.cipher.dumps(result)
+        with self.connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO group_plus_v1 VALUES (?,?,?,?,?)", (*identity, payload))
+
     def clear_analysis_cache(self, account, source_id):
         with self.connect() as conn:
             if source_id == LOCAL_SOURCE_ID:
@@ -835,7 +848,7 @@ class ResultStore:
                     if table in present:
                         conn.execute(f"DELETE FROM {table} WHERE account=?", (account,))
             else:
-                for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1"):
+                for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1", "group_plus_v1"):
                     conn.execute(f"DELETE FROM {table} WHERE account=? AND source_id LIKE ?",
                                  (account, source_id + ":%"))
                 # A saved source record with zero rows may still carry stale config/job
@@ -897,6 +910,8 @@ class ResultStore:
                 if subject is None:
                     counts["messageRows"] = conn.execute(
                         "DELETE FROM api_insights_v1 WHERE account=? AND session=? AND " + source_query, args).rowcount
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, source_id.split(":")[0] + ":plus"))
                 query = "DELETE FROM api_portrait_v1 WHERE account=? AND session=? AND " + source_query
                 if subject is not None:
                     query += " AND subject=?"

@@ -711,6 +711,15 @@ class WeChatSource:
         sender = senders.get(int(sender_id or 0), "")
         if not sender and not user.endswith("@chatroom"):
             sender = user
+        reply = None
+        if local_type == QUOTED_REPLY_TYPE and user.endswith("@chatroom"):
+            _, xml = self._decoded_content(db, local_type, content, compressed)
+            if isinstance(xml, str):
+                try:
+                    root = ElementTree.fromstring(xml[max(0, xml.find("<msg")):].strip())
+                    reply = root.findtext(".//refermsg/chatusr") or root.findtext(".//refermsg/fromusr")
+                except ElementTree.ParseError:
+                    pass
         contact = contact_display(contacts, sender)
         timestamp = int(created or 0)
         return {"id": message_id(str(db.account), user, shard,
@@ -719,6 +728,7 @@ class WeChatSource:
                 "side": "self" if sender and sender == own_user else "other", "text": text,
                 "kind": "text" if kind == "text" else "image" if kind == "image" else "other",
                 "time": timestamp * 1000 if timestamp < 10_000_000_000 else timestamp,
+                **({"replyToUser": reply} if reply and not reply.endswith("@chatroom") else {}),
                 "type": kind_name, "senderId": sender, "senderName": contact["name"],
                 "senderAvatar": contact["avatar"], "senderAvatarCandidates": contact["avatarCandidates"],
                 "_sort": [int(seq), shard, int(local_id)]}

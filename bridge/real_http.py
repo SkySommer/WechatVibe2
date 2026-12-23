@@ -345,7 +345,7 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                                "/api/model-source/activate", "/api/model-source/select",
                                "/api/model-source/clear-key",
                                "/api/model-source/profiles", "/api/model-source/profiles/delete")
-            if endpoint not in ("/api/analyze", "/api/predict-reply", "/api/messages/batch",
+            if endpoint not in ("/api/group-plus", "/api/analyze", "/api/predict-reply", "/api/messages/batch",
                                  "/api/runtime", "/api/local-model", "/api/model-insights",
                                  "/api/model-portrait", "/api/model-guidance", "/api/analysis-cache/clear",
                                  "/api/analysis-scope/clear",
@@ -362,12 +362,16 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 return self.send(415, {"error": "application/json required"})
             echo = {}
             try:
-                length = integer(self.headers.get("Content-Length"), None, 65536)
+                maximum = 262144 if endpoint == "/api/group-plus" else 65536
+                length = integer(self.headers.get("Content-Length"), None, maximum)
                 if length is None:
                     raise ValueError("body required")
                 request = json.loads(self.rfile.read(length).decode("utf-8"))
                 if not isinstance(request, dict) or "texts" in request:
                     raise ValueError("invalid request")
+                if endpoint == "/api/group-plus":
+                    import group_plus
+                    return self.send(200, group_plus.analyze(backend, request))
                 if endpoint in advisor_http.POST_PATHS:
                     try:
                         return self.send(200, advisor_http.post(backend.advisor_service(), endpoint, request))
