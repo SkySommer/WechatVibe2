@@ -29,6 +29,15 @@
 - 应用内更新通道仍指向上游 tswawa/WechatVibe Releases，本次迭代未改动，需单独决策。
 - 真实微信 4.2.0.53 的实机验收（真实群聊引用、头像、加密缓存）待用户在打包版上确认。
 
+## Claude 迭代（2026-12-25，claude/group-analysis-api-fix）
+
+### 修复：API 群聊分析在思考型模型下必然报错
+
+- 现象：激活 anthropic 协议（如智谱 GLM）后执行四页分析，请求稳定返回 503 `output-truncated`。
+- 根因：`group_plus.py` 硬编码 `maxOutputTokens=2048`，思考型模型的推理计入该预算，正文输出前即被截断；`analysis_server.ts` 的 `model:generate` 校验同样封顶 2048。
+- 修复（沿用画像分类器的既有方案）：非 anthropic 协议不再发送输出上限（交由服务商默认值）；anthropic 按上下文窗口放大（`max(4096, min(32768, contextTokens // 2))`）；`node_analysis.model_generate` 支持 `None` 上限并在 wire 上省略字段；`analysis_server.ts` 校验放宽到与 `generateStructured` 一致的 1–32768；顺带剥离 chat_completions 网关内联的 `<think>` 段。缓存摘要不含上限值，已缓存批次不受影响。
+- 验证：本地 mock API（anthropic 形态、思考占预算）复现 503 → 修复后同一场景 200 正常返回；`test_group_plus` 新增预算与 `<think>` 回归用例；全量 `npm test` 通过。
+
 ## 实现与边界
 
 - M1 已核对群画像、历史分页、原文跳转、模型池、加密结果库及客户端发布清单。独立界面模块位于 chatui/plus，桥接入口位于 bridge/group_plus.py。

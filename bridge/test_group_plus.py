@@ -36,6 +36,28 @@ class GroupPlusTests(unittest.TestCase):
             analyze(self.backend,body)
         self.assertEqual(self.backend.api_tasks.inflight,0)
 
+    def test_thinking_model_output_budget(self):
+        generate = self.analyzer.model_generate = Mock(return_value={"text": '{"summary":"合成"}'})
+        body = dict(account=self.source.account, user="g@chatroom", key="network",
+                    instruction="总结", data=["x"], approved=True,
+                    sourceId=self.activate()["sourceId"])
+        analyze(self.backend, body)
+        # Non-Anthropic protocols leave the provider default in charge.
+        self.assertIsNone(generate.call_args.args[6])
+        # Some gateways inline the model's reasoning into the content.
+        generate.return_value = {"text": '<think>推理</think>{"summary":"再合成"}'}
+        self.assertEqual(analyze(self.backend, dict(body, data=["y"])), {"summary": "再合成"})
+        # Anthropic requires a wire cap sized from the context window.
+        anthropic = self.backend.model_source_activate({
+            "mode": "api", "protocol": "anthropic", "baseUrl": "https://example.test/v1",
+            "model": "thinker", "apiKey": "second-key", "contextTokens": 32768})["sourceId"]
+        generate.return_value = {"text": '{"summary":"思考"}'}
+        self.assertEqual(analyze(self.backend, dict(body, data=["z"], sourceId=anthropic)),
+                         {"summary": "思考"})
+        ceiling = generate.call_args.args[6]
+        self.assertEqual(ceiling, 32768 // 2)
+        self.assertTrue(4096 <= ceiling <= 32768)
+
     def test_reply_sender(self):
         source = WeChatSource(factory=lambda: None)
         xml = "<msg><appmsg><type>57</type><title>同意</title><refermsg><chatusr>b</chatusr></refermsg></appmsg></msg>"
