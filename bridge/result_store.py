@@ -839,6 +839,8 @@ class ResultStore:
     def clear_analysis_cache(self, account, source_id):
         with self.connect() as conn:
             if source_id == LOCAL_SOURCE_ID:
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND source_id=?",
+                             (account, source_id + ":plus"))
                 present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 for table in ("results_v2", "analysis_skips", "fine_results_v1", "fine_skips_v1",
                               "progress_v1", "summary_v1", "profile_tokens_v1",
@@ -882,6 +884,8 @@ class ResultStore:
             conn.execute("BEGIN IMMEDIATE")
             present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if source_id == LOCAL_SOURCE_ID:
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, source_id + ":plus"))
                 message_tables = ("results_v2", "analysis_skips", "fine_results_v1", "fine_skips_v1",
                                   "profile_tokens_v1", "profile_tokens_ready_v1") if subject is None else ()
                 for table in message_tables:

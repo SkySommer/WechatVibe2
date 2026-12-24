@@ -1,5 +1,5 @@
 // Each message can address several people, but counts only once per recipient.
-export function compute(input, members) {
+export function compute(input, members, prior) {
   const messages = input.some((m, i) => i && m.time < input[i-1].time)
     ? [...input].sort((a,b) => a.time-b.time) : input
   const nodes = [...new Set([...members.map(m => m.id), ...messages.map(m => m.user)])]
@@ -9,8 +9,25 @@ export function compute(input, members) {
   const adj = nodes.map(() => new Map())
   const pairs = []
   let starter, participants
+  const context = prior?.messages.slice(-2) || []
+  if(prior) {
+    const graph = prior.network
+    for(const n of graph.nodes) {
+      const {incoming,outgoing,starts,reach,weighted,posts} = n
+      Object.assign(byId.get(n.id),{incoming,outgoing,starts,reach,weighted,posts})
+    }
+    for(const p of graph.pairs.slice().sort((a,b)=>a.order-b.order)){
+      const pair = {...p,samples:[...p.samples]}
+      const a = byId.get(p.a).index, b = byId.get(p.b).index
+      adj[a].set(b,pair)
+      adj[b].set(a,pair)
+      pairs.push(pair)
+    }
+    starter = byId.get(graph.starter)
+    participants = new Set(graph.participants)
+  }
   for(let i=0;i<messages.length;i++){
-    const m = messages[i], prev = messages[i-1], before = messages[i-2]
+    const m = messages[i], prev = messages[i-1] ?? context.at(i-1), before = messages[i-2] ?? context.at(i-2)
     const from = byId.get(m.user)
     from.posts++
     // Approximate discussion sessions, distinct from semantic topic classification.
@@ -35,7 +52,7 @@ export function compute(input, members) {
       if(!to || to===from) continue
       let pair = adj[from.index].get(to.index)
       if(!pair){
-        pair = {a:from.id,b:to.id,ab:0,ba:0,count:0,mentions:0,replies:0,inferred:0,
+        pair = {order:pairs.length,a:from.id,b:to.id,ab:0,ba:0,count:0,mentions:0,replies:0,inferred:0,
           weight:0,mutual:0,samples:[],inferredAB:0,inferredBA:0}
         pairs.push(pair)
         adj[from.index].set(to.index,pair)
@@ -80,7 +97,7 @@ export function compute(input, members) {
   }
   cluster(nodes,adj)
   const sampled = brandes(nodes,adj)
-  return {nodes,pairs:pairs.sort((a,b)=>b.count-a.count),sampled}
+  return {starter:starter?.id,participants:[...(participants||[])],nodes,pairs:pairs.sort((a,b)=>b.count-a.count),sampled}
 }
 
 // Greedy local modularity optimization on the undirected weighted projection.

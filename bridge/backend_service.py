@@ -190,6 +190,12 @@ class Backend:
         self.message_jobs_lock = threading.RLock()
         self.jobs_lock = threading.Lock()
         self.request_condition = threading.Condition()
+        self.group_control_lock = threading.Lock()
+        self.group_registered = set()
+        self.group_enabled = set()
+        self.group_active = {}
+        self.group_stopping = set()
+        self.group_providers = {}
         self.active_requests = 0
         self.closing = False
         self.cache_clear_in_progress = set()
@@ -459,7 +465,7 @@ class Backend:
         return (0 if focused else 1) if recent else (2 if focused else 3)
 
     def _enqueue(self, task, interactive=False):
-        if self.closing:
+        if self.closing or task[4].get("_cancelledByReset"):
             return
         self.tasks.put((self._task_priority(task, interactive), next(self.task_serial), task))
 
@@ -494,12 +500,143 @@ class Backend:
             raise AccountUnavailableError()
         return account
 
+    def _group_selection(self, state):
+        # The persisted request bit remains compatible with older clients.
+        # A group must also be armed in this process. Never resume paid work
+        # solely because it was requested before an app restart.
+        account = state["account"]
+        with self.request_condition:
+            self.group_registered.update((account, u) for u in state["selectedSessions"]
+                                         if u.endswith("@chatroom"))
+            state["requestedSessions"] = [u for u in state["requestedSessions"]
+                                          if not u.endswith("@chatroom") or (account, u) in self.group_enabled]
+            stopping = [u for a, u in self.group_stopping if a == account]
+            if stopping:
+                state["stoppingSessions"] = stopping
+        return state
+
+    def group_analysis_allowed(self, account, user):
+        if not user.endswith("@chatroom"):
+            return True
+        key = (account, user)
+        with self.request_condition:
+            if key not in self.group_registered:
+                # Legacy direct clients may analyse groups outside the sidebar.
+                if user not in self.selection_store.get(account)["selectedSessions"]:
+                    return True
+                self.group_registered.add(key)
+            return key in self.group_enabled and key not in self.group_stopping
+
+    @contextmanager
+    def group_turn(self, account, user):
+        """Count actual worker turns so a stopped run cannot overlap its successor."""
+        if not user.endswith("@chatroom"):
+            yield
+            return
+        key = (account, user)
+        with self.request_condition:
+            if not self.group_analysis_allowed(account, user):
+                raise RuntimeError("group-analysis-stopped")
+            self.group_active[key] = self.group_active.get(key, 0) + 1
+        context = self._analyzer_ctx
+        previous = getattr(context, "group_key", None)
+        context.group_key = key
+        try:
+            yield
+        finally:
+            context.group_key = previous
+            with self.request_condition:
+                self.group_active[key] -= 1
+                if not self.group_active[key]:
+                    del self.group_active[key]
+                    if key in self.group_stopping:
+                        self._drop_group_iterators(key)
+                        self.group_stopping.discard(key)
+
+    def _drop_group_iterators(self, key):
+        # Only when no worker is inside next(). Resume from committed
+        # database cursors, never a generator capturing the previous job.
+        mappings = [self.history_iterators, self.history_iterator_modes,
+                    self.quoted_backfill_iterators]
+        if self.batch_engine:
+            mappings.append(self.batch_engine.member_iterators)
+        for mapping in mappings:
+            for identity in list(mapping):
+                if (identity[0], identity[2]) == key:
+                    mapping.pop(identity, None)
+
+    @contextmanager
+    def group_provider(self, account, user, analyzer):
+        # Only register the worker *inside* its exclusive pool lease. The lock
+        # prevents cancellation from ever reaching the next lease holder.
+        if not user.endswith("@chatroom"):
+            yield
+            return
+        key = (account, user)
+        token = object()
+        with self.request_condition:
+            if not self.group_analysis_allowed(account, user):
+                raise RuntimeError("group-analysis-stopped")
+            self.group_providers[token] = (key, analyzer)
+        try:
+            yield
+        finally:
+            with self.request_condition:
+                self.group_providers.pop(token, None)
+
+    def _stop_group(self, account, user):
+        key = (account, user)
+        with self.request_condition:
+            self.group_registered.add(key)
+            self.group_enabled.discard(key)
+            if key in self.group_active:
+                self.group_stopping.add(key)
+            else:
+                self._drop_group_iterators(key)
+            for source in {LOCAL_SOURCE_ID, self.active_model_source_id}:
+                scope = (*key, source)
+                self.analysis_epochs[scope] = self.analysis_epochs.get(scope, 0) + 1
+            for active, worker in self.group_providers.values():
+                if active == key and callable(getattr(worker, "cancel", None)):
+                    try:
+                        worker.cancel()
+                    except Exception:
+                        # Non-cancellable providers drain under the same turn.
+                        pass
+        with self.api_condition:
+            for jobs in (self.api_portrait_jobs, self.api_jobs):
+                for identity, job in list(jobs.items()):
+                    if identity[:2] == key:
+                        job.update(status="cancelled")
+                        del jobs[identity]
+            self.api_condition.notify_all()
+        # Queued items retain the actual job reference. Invalidate it even
+        # when the user restarts before that queue item receives CPU time.
+        with self.jobs_lock:
+            registries = [self.jobs]
+            if self.batch_engine:
+                registries.append(self.batch_engine.member_jobs)
+            for jobs in registries:
+                for identity, job in list(jobs.items()):
+                    if (identity[0], identity[2]) == key:
+                        job.update(_cancelledByReset=True, status="cancelled")
+                        del jobs[identity]
+            for mapping in (self.priority_recent, self.recent_windows):
+                for identity in list(mapping):
+                    if (identity[0], identity[2]) == key:
+                        mapping.pop(identity, None)
+            self.incremental_recheck = {k for k in self.incremental_recheck if (k[0], k[2]) != key}
+        with self.message_jobs_lock:
+            for entry in self.message_jobs.values():
+                if entry[:2] == key:
+                    entry[4].update(_cancelledByReset=True, status="cancelled")
+
     def conversation_selection(self):
         account = self._selection_account()
         state = self.selection_store.get(account)
         if self._selection_account() != account:
             raise AccountChangedError()
-        return state
+        return self._group_selection(state)
 
     def set_conversation_selected(self, expected_account, session, selected):
         if not isinstance(expected_account, str) or not expected_account:
@@ -520,10 +657,13 @@ class Backend:
             raise ValueError("session not selected")
         if self._selection_account() != account:
             raise AccountChangedError()
-        state = self.selection_store.set_selected(account, session, selected)
+        with self.group_control_lock:
+            state = self.selection_store.set_selected(account, session, selected)
+            if not selected and session.endswith("@chatroom"):
+                self._stop_group(account, session)
         if self._selection_account() != account:
             raise AccountChangedError()
-        return state
+        return self._group_selection(state)
 
     def set_conversation_all_selected(self, expected_account):
         """Put every conversation of the current WeChat account into the sidebar at once."""
@@ -541,7 +681,7 @@ class Backend:
         state = self.selection_store.set_all_selected(account, sessions)
         if self._selection_account() != account:
             raise AccountChangedError()
-        return state
+        return self._group_selection(state)
 
     def remove_conversations_selected(self, expected_account, sessions):
         if (not isinstance(sessions, list) or not 1 <= len(sessions) <= 1000 or
@@ -550,10 +690,14 @@ class Backend:
         account = self._selection_account()
         if account != expected_account:
             raise AccountChangedError()
-        state = self.selection_store.remove_selected(account, sessions)
+        with self.group_control_lock:
+            state = self.selection_store.remove_selected(account, sessions)
+            for user in sessions:
+                if user.endswith("@chatroom"):
+                    self._stop_group(account, user)
         if self._selection_account() != account:
             raise AccountChangedError()
-        return state
+        return self._group_selection(state)
 
     def _clear_model_text_caches(self):
         for local in self._analyzers:
@@ -614,6 +758,8 @@ class Backend:
         if self.closing:
             raise AccountChangedError()
         context = getattr(self, "_analyzer_ctx", None)
+        if getattr(context, "group_key", None) in self.group_stopping:
+            raise RuntimeError("group-analysis-stopped")
         task_scope = getattr(context, "task_scope", None)
         job = getattr(context, "task_job", None)
         if job is not None and job.get("_cancelledByReset"):
@@ -997,17 +1143,30 @@ class Backend:
         account = self._selection_account()
         if account != expected_account:
             raise AccountChangedError()
-        metadata = self.source.sessions()
-        if metadata.get("account") != account:
-            raise AccountChangedError()
-        if session not in {item.get("username") for item in metadata.get("sessions", [])}:
-            raise ValueError("unknown session")
+        # Stopping a registered group must also work after it disappears
+        # from the live session list. Do not rescan sessions for that action.
+        stopping = not requested and session.endswith("@chatroom")
+        if not stopping or session not in self.selection_store.get(account)["selectedSessions"]:
+            metadata = self.source.sessions()
+            if metadata.get("account") != account:
+                raise AccountChangedError()
+            if session not in {item.get("username") for item in metadata.get("sessions", [])}:
+                raise ValueError("unknown session")
         if self._selection_account() != account:
             raise AccountChangedError()
-        state = self.selection_store.set_requested(account, session, requested)
+        with self.group_control_lock:
+            if requested and (account, session) in self.group_stopping:
+                return self._group_selection(self.selection_store.get(account))
+            if stopping:
+                self._stop_group(account, session)
+            state = self.selection_store.set_requested(account, session, requested)
+            if requested and session.endswith("@chatroom"):
+                with self.request_condition:
+                    self.group_registered.add((account, session))
+                    self.group_enabled.add((account, session))
         if self._selection_account() != account:
             raise AccountChangedError()
-        return state
+        return self._group_selection(state)
 
     def _profile_id(self, value):
         if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{32}", value) is None:
@@ -1534,6 +1693,8 @@ class Backend:
                 len(around) > 1024 or target_ids is None):
             raise ValueError("invalid API history anchor")
         account, workdir, store = self._scoped_identity()
+        if not self.group_analysis_allowed(account, user):
+            raise RuntimeError("group-analysis-stopped")
         if account != requested_account:
             raise AccountChangedError()
         scope = self._capture_scope(account, workdir)
@@ -1636,7 +1797,7 @@ class Backend:
 
     def _run_model_insights(self, job_key, job, scope, store, config, api_key, wire, pending):
         try:
-            with self._source_scope(scope):
+            with self.group_turn(*job_key[:2]), self._source_scope(scope):
                 self._run_model_insights_bound(job_key, job, scope, store, config, api_key, wire, pending)
         except Exception:
             with self.api_lock:
@@ -1731,7 +1892,7 @@ class Backend:
                     # contract. Pass the optional callback whenever the adapter
                     # explicitly exposes it, including streaming test doubles.
                     with self.api_pool.lease(validate=lambda: self._assert_api_insight_job(
-                            job_key, job, scope, store)) as analyzer:
+                            job_key, job, scope, store)) as analyzer, self.group_provider(*job_key[:2], analyzer):
                         model_insights = analyzer.model_insights
                         try:
                             supports_delta = ("on_delta" in inspect.signature(model_insights).parameters)
@@ -1921,7 +2082,7 @@ class Backend:
         account, _workdir, user, subject, highwater = key
         try:
             request_scope = getattr(self.source, "request_scope", None)
-            with self._source_scope(scope), request_scope() if callable(request_scope) else nullcontext():
+            with self.group_turn(account, user), self._source_scope(scope), request_scope() if callable(request_scope) else nullcontext():
                 pieces, _delta, _delta_fingerprint, available, fingerprint, _rows = (
                     self._api_portrait_history(user, subject, highwater, scope,
                                                piece_limit_bytes=API_PORTRAIT_INVENTORY_CACHE_BYTES))
@@ -1936,12 +2097,15 @@ class Backend:
                                                               fingerprint, time.monotonic() + 60,
                                                               _rows)
                 self.api_tasks.finish_inventory(key)
-        except Exception:
-            self.api_tasks.error_inventory(key, time.monotonic() + 10)
+        except Exception as exc:
+            if str(exc) == "group-analysis-stopped":
+                self.api_tasks.finish_inventory(key)
+            else:
+                self.api_tasks.error_inventory(key, time.monotonic() + 10)
         finally:
             self.api_tasks.finish()
 
-    def model_portrait(self, user, member=None):
+    def model_portrait(self, user, member=None, *, cached_only=False):
         account, workdir, store = self._scoped_identity()
         scope = self._capture_scope(account, workdir)
         with self.api_condition:
@@ -1954,6 +2118,7 @@ class Backend:
             raise ValueError("invalid member")
         subject = member or user
         group = user.endswith("@chatroom")
+        cached_only = group and (cached_only or not self.group_analysis_allowed(account, user))
         highwater = self.source.history_highwater(user)
         message_count = text_count = None
         # Group reads must stay cheap: per-message text classification is reserved for
@@ -1964,6 +2129,8 @@ class Backend:
             overview = self.source.profile_overview(user, member, highwater)
             contact, members = overview["contact"], overview["members"]
             message_count = overview["count"]
+        elif cached_only:
+            contact, members = self.source.contact(subject), []
         elif hasattr(self.source, "profile_metadata"):
             metadata = self.source.profile_metadata(user, member)
             contact, members = metadata["contact"], metadata["members"]
@@ -2017,7 +2184,10 @@ class Backend:
             inventory_status = "ready"
         else:
             inventory = store.api_history_inventory_get(account, user, subject, highwater)
-            if inventory is None:
+            if inventory is None and cached_only:
+                available = None
+                inventory_status = "idle"
+            elif inventory is None:
                 available = None
                 key = (account, workdir, user, subject, highwater)
                 # Reservation and inflight accounting are one critical section,
@@ -2060,7 +2230,7 @@ class Backend:
                                               saved["processed"] /
                                               max(1, saved["available"].get("textCount", 0)))
             up_to_date = saved["highwater"] == highwater
-            if up_to_date and callable(getattr(self.source, "history_revision", None)) and callable(
+            if up_to_date and not cached_only and callable(getattr(self.source, "history_revision", None)) and callable(
                     getattr(self.source, "history_prefix_signature", None)):
                 from api_portrait_ledger import scope as ledger_scope
                 ledger = self._api_portrait_ledger(store)
@@ -2113,7 +2283,7 @@ class Backend:
             available = {**available, "mbtiEvidenceCount":
                          (saved.get("available") or {}).get("mbtiEvidenceCount", 0) if saved else 0}
         return {"account": account, "sourceId": source_id, "subject": subject,
-                "identity": identity,
+                "identity": identity, **({"cachedOnly": True} if cached_only else {}),
                 "portrait": saved["portrait"] if saved else None,
                 **({"nativeProfile": native_profile} if native_profile is not None else {}),
                 **({"mbtiBasis": basis} if native_profile is None and valid_mbti_basis(basis) else {}),
@@ -2452,6 +2622,8 @@ class Backend:
         if type(refresh_axes) is not bool:
             raise ValueError("invalid portrait refresh")
         account, workdir, store = self._scoped_identity()
+        if not self.group_analysis_allowed(account, user):
+            raise RuntimeError("group-analysis-stopped")
         scope = self._capture_scope(account, workdir)
         if account != requested_account:
             raise AccountChangedError()
@@ -2800,7 +2972,7 @@ class Backend:
         """Keep the verified source reader pinned through generation and commit."""
         request_scope = getattr(self.source, "request_scope", None)
         try:
-            with self._source_scope(scope), request_scope() if callable(request_scope) else nullcontext():
+            with self.group_turn(*job_key[:2]), self._source_scope(scope), request_scope() if callable(request_scope) else nullcontext():
                 self._run_model_portrait_scoped(job_key, job, scope, store, config, api_key)
         except Exception as exc:
             code = str(exc)
@@ -2872,7 +3044,8 @@ class Backend:
                             def validate_turn():
                                 self._assert_api_portrait_job(job_key, job, store, config)
                                 self._assert_scope(scope)
-                            with self.api_pool.dedicated("portrait", validate=validate_turn):
+                            with (self.api_pool.dedicated("portrait", validate=validate_turn),
+                                  self.group_provider(account, user, self.api_portrait_analyzer)):
                                 generated = self.api_portrait_analyzer.classify_portrait_batch(
                                     config["protocol"], config["baseUrl"], api_key, config["model"],
                                     wire, subject_kind, config.get("contextTokens"))
@@ -3185,6 +3358,8 @@ class Backend:
 
     def start(self, user, mode, limit, expected_account=None, target_ids=None, message_id=None):
         account, workdir, store = self._scoped_identity()
+        if not self.group_analysis_allowed(account, user):
+            raise RuntimeError("group-analysis-stopped")
         scope = self._capture_scope(account, workdir)
         with self.api_lock:
             force_revision = self.model_source_revision
@@ -4104,7 +4279,10 @@ class Backend:
     def _run_one(self, task):
         entered = False
         try:
-            with self._source_scope(task[5], task[4]):
+            if task[4].get("_cancelledByReset"):
+                self.tasks.task_done()
+                return
+            with self.group_turn(task[0][0], task[0][2]), self._source_scope(task[5], task[4]):
                 entered = True
                 return self._run_one_bound(task)
         except Exception as exc:
@@ -4293,7 +4471,7 @@ class Backend:
         with self._scope_commit((account, workdir)):
             return store.profile_state(account, user, version, subject, read_texts)
 
-    def profile(self, user, member=None, retry=False):
+    def profile(self, user, member=None, retry=False, *, cached_only=False):
         account, workdir, store = self._scoped_identity()
         scope = self._capture_scope(account, workdir)
         self._check_analysis_reset(account, user, LOCAL_SOURCE_ID)
@@ -4302,19 +4480,31 @@ class Backend:
             raise RuntimeError("analysis-reset-busy")
         try:
             self._check_analysis_reset(account, user, LOCAL_SOURCE_ID)
-            with self._source_scope(scope):
-                return self._profile_locked(user, member, retry)
+            cached_only = user.endswith("@chatroom") and (
+                cached_only or not self.group_analysis_allowed(account, user))
+            turn = nullcontext() if cached_only else self.group_turn(account, user)
+            with self._source_scope(scope), turn:
+                return self._profile_locked(user, member, retry, cached_only=cached_only)
         finally:
             lock.release()
 
-    def _profile_locked(self, user, member=None, retry=False):
+    def _profile_locked(self, user, member=None, retry=False, *, cached_only=False):
         account, workdir, store = self._scoped_identity()
         scope = self._capture_scope(account, workdir)
         version = self.analyzer.analysis_version()
         group = user.endswith("@chatroom")
         selected = member or user
         subject = member if group else user
-        if hasattr(self.source, "profile_metadata"):
+        if cached_only:
+            # Do not call profile_metadata, BatchEngine.ensure or profile_state
+            # here: all three can read historical message bodies on a cold cache.
+            if hasattr(self.source, "profile_overview"):
+                overview = self.source.profile_overview(user, member, self.source.history_highwater(user))
+                contact, members, count = overview["contact"], overview["members"], overview["count"]
+            else:
+                contact, members, count = self.source.contact(selected), [], 0
+            text_count = 0
+        elif hasattr(self.source, "profile_metadata"):
             metadata = self.source.profile_metadata(user, member)
             contact, members = metadata["contact"], metadata["members"]
             count, text_count = metadata["count"], metadata["textCount"]
@@ -4340,6 +4530,19 @@ class Backend:
         if store.cache_suspended(account, LOCAL_SOURCE_ID):
             state = empty_profile_state()
             profile_job = {"status": "suspended", "checkpointComplete": False}
+        elif cached_only:
+            saved = self.batch_engine.snapshot(account, user, version, store, member) if self.batch_engine else None
+            if saved:
+                state = saved["state"]
+            else:
+                with store.connect() as conn:
+                    row = conn.execute("SELECT state FROM profile_state_v1 "
+                                       "WHERE account=? AND session=? AND version=? AND subject=?",
+                                       (account, user, version, member or "")).fetchone()
+                state = json.loads(row[0]) if row else empty_profile_state()
+            text_count = state["count"]
+            profile_job = {"status": "idle", "processed": text_count,
+                           "checkpointComplete": bool(saved and saved["complete"])}
         elif self.batch_engine and (self.active_model_source_mode != "local" or
                                     (callable(getattr(self.analyzer, "local_model_status", None)) and
                                      self.local_model_status()["state"] != "ready")):
@@ -4401,12 +4604,14 @@ class Backend:
         summary = summary_from_aggregate(state["targetCount"], state["broad"], mood, keywords, group and not member)
         self._assert_scope((account, workdir))
         return {"username": selected, **contact, "isGroup": group, "members": members if group else [],
+                **({"cachedOnly": True} if cached_only else {}),
                 "stats": {"messageCount": count, "textCount": text_count, "analyzedCount": state["count"],
                           "participantCount": (1 if count else 0) if subject else len(members)},
                 "affinity": None if group else affinity_from_progress(state),
                 **distributions, "keywords": keywords,
                 "mood": mood, "mbti": inference["type"] if inference else None,
                 "mbtiInference": inference, "traits": traits, "traitsBasis": "chat-behaviour",
-                "summary": summary, "suggestions": [], "dataStatus": "analyzed" if state["count"] and state["count"] >= text_count else "partial" if state["count"] else "unanalyzed",
+                "summary": summary, "suggestions": [], "dataStatus": "analyzed" if state["count"] and state["count"] >= text_count and
+                (not cached_only or profile_job["checkpointComplete"]) else "partial" if state["count"] else "unanalyzed",
                 **({"job": profile_job, "analysisUnit": "batch"} if self.batch_engine else {}),
                 "account": account}

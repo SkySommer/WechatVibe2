@@ -15,6 +15,7 @@
         // `selectedConversations` (which is just "added to the list"): only a conversation
         // in this set may be analysed or appear in the background sweep.
         requestedConversations: new Set(),
+        groupTasks: new Map(),
         selectionLoadedAccount: null,
         conversationSelectionBusy: false,
         conversationSelectionGeneration: 0,

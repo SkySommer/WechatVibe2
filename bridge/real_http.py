@@ -226,7 +226,8 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 if parsed.path == "/api/model-portrait":
                     member = query.get("member")
                     return self.send(200, backend.model_portrait(user_value(query.get("user")),
-                                                                 user_value(member) if member else None))
+                        user_value(member) if member else None,
+                        **({"cached_only": True} if query.get("cachedOnly") == "1" else {})))
                 if parsed.path == "/api/model-guidance":
                     member = query.get("member")
                     reply_options = query.get("replyOptions", "false")
@@ -271,10 +272,13 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 if parsed.path == "/api/messages":
                     return self.send(200, backend.messages(user_value(query.get("user")), integer(query.get("limit"), 80, 500)))
                 if parsed.path == "/api/history":
-                    return self.send(200, backend.history(
-                        user_value(query.get("account")), user_value(query.get("user")),
-                        before=query.get("before"), around=query.get("around"),
-                        limit=integer(query.get("limit"), 80, 200)))
+                    account = user_value(query.get("account"))
+                    user = user_value(query.get("user"))
+                    turn = backend.group_turn(account, user) if query.get("groupAnalysis") == "1" else nullcontext()
+                    with turn:
+                        return self.send(200, backend.history(
+                            account, user, before=query.get("before"), around=query.get("around"),
+                            limit=integer(query.get("limit"), 80, 200)))
                 if parsed.path == "/api/history/search":
                     return self.send(200, backend.history_search(
                         user_value(query.get("account")), user_value(query.get("user")),
@@ -288,7 +292,8 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 if parsed.path == "/api/profile":
                     member = query.get("member")
                     return self.send(200, backend.profile(user_value(query.get("user")),
-                        user_value(member) if member else None, retry=query.get("retry") == "1"))
+                        user_value(member) if member else None, retry=query.get("retry") == "1",
+                        **({"cached_only": True} if query.get("cachedOnly") == "1" else {})))
                 if parsed.path == "/api/media":
                     image = backend.source.media(user_value(query.get("user")), user_value(query.get("id")))
                     return self.send(200, image[0], image[1]) if image else self.send(404, {
@@ -345,7 +350,7 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                                "/api/model-source/activate", "/api/model-source/select",
                                "/api/model-source/clear-key",
                                "/api/model-source/profiles", "/api/model-source/profiles/delete")
-            if endpoint not in ("/api/group-plus", "/api/analyze", "/api/predict-reply", "/api/messages/batch",
+            if endpoint not in ("/api/group-plus/cache", "/api/group-plus", "/api/analyze", "/api/predict-reply", "/api/messages/batch",
                                  "/api/runtime", "/api/local-model", "/api/model-insights",
                                  "/api/model-portrait", "/api/model-guidance", "/api/analysis-cache/clear",
                                  "/api/analysis-scope/clear",
@@ -362,13 +367,16 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 return self.send(415, {"error": "application/json required"})
             echo = {}
             try:
-                maximum = 262144 if endpoint == "/api/group-plus" else 65536
+                maximum = {"/api/group-plus/cache": 128 << 20, "/api/group-plus": 262144}.get(endpoint, 65536)
                 length = integer(self.headers.get("Content-Length"), None, maximum)
                 if length is None:
                     raise ValueError("body required")
                 request = json.loads(self.rfile.read(length).decode("utf-8"))
                 if not isinstance(request, dict) or "texts" in request:
                     raise ValueError("invalid request")
+                if endpoint == "/api/group-plus/cache":
+                    from group_snapshots import dispatch
+                    return self.send(200, dispatch(backend, request))
                 if endpoint == "/api/group-plus":
                     import group_plus
                     return self.send(200, group_plus.analyze(backend, request))

@@ -26,8 +26,20 @@ def analyze(backend, request):
             raise ValueError("source changed")
         revision = backend.model_source_revision
         epoch = backend._analysis_epoch(account, user, source)
+    with backend.group_turn(account, user):
+        return _generate(backend, request, scope, store, source, config, key, revision, epoch)
+
+
+def _generate(backend, request, scope, store, source, config, key, revision, epoch):
+    account, user = request["account"], request["user"]
+    instruction = request["instruction"]
     prompt = json.dumps(request["data"], ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(json.dumps([SYSTEM, instruction, prompt, request["key"]]).encode()).hexdigest()
+    if "version" in request:
+        # Include the feature revision without tying an unchanged batch to
+        # the release number or end date of an extending analysis window.
+        revision_key = [digest, request["version"], backend.api_portrait_analyzer.portrait_version()]
+        digest = hashlib.sha256(json.dumps(revision_key).encode()).hexdigest()
     identity = (account, user, source + ":plus", digest)
 
     def validate():
@@ -47,7 +59,8 @@ def analyze(backend, request):
     try:
         with backend.api_pool.lease(validate=validate) as worker:
             validate()
-            response = worker.model_generate(config["protocol"], config["baseUrl"], key,
+            with backend.group_provider(account, user, worker):
+                response = worker.model_generate(config["protocol"], config["baseUrl"], key,
                                              config["model"], SYSTEM + instruction, prompt, 2048)
         raw = response["text"].strip()
         if raw.startswith("```"):

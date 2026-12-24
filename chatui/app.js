@@ -432,6 +432,7 @@ function resetAccountView(message = "当前微信账号未就绪", preserveOther
   labelState.intentRequestScope = null;
   cancelRecentIntentWork();
   ++chatState.conversationSelectionGeneration;
+  chatState.groupTasks.clear();
   chatState.conversationSelectionBusy = false;
   cancelMessageRegeneration();
   cancelApiInsightWork();
@@ -725,13 +726,16 @@ function renderSessions() {
     const analyseBtn = item.querySelector(".session-analyze-btn");
     if (analyseBtn) {
       const requested = chatState.requestedConversations.has(session.username);
-      const label = requested ? "已加入分析" : "开始分析";
+      const groupTask = session.isGroup && chatState.groupTasks.get(session.username);
+      analyseBtn.disabled = groupTask === "stopping" || groupTask === "starting";
+      const label = groupTask === "stopping" ? "正在停止" : requested && session.isGroup ? "结束分析" :
+        requested ? "已加入分析" : "开始分析";
       if (analyseBtn.textContent !== label) analyseBtn.textContent = label;
       analyseBtn.classList.toggle("requested", requested);
       // Property assignment, not setAttribute: the ARIA reflection sets the attribute in a
       // real DOM, and the plain-object DOM used by the UI tests accepts it as well.
       analyseBtn.ariaPressed = String(requested);
-      analyseBtn.title = requested
+      analyseBtn.title = session.isGroup ? label : requested
         ? "已加入后台分析名单；点击可移出名单"
         : "点击分析该联系人，并加入后台分析名单";
     }
@@ -769,7 +773,7 @@ function updateAddConversationButton() {
   button.title = ready ? "添加要查看的聊天" : "会话目录尚未就绪";
 }
 async function preloadSessionWindows(account, nextSessions, request) {
-  const list = [...nextSessions.values()].filter(session => chatState.selectedConversations.has(session.username));
+  const list = [...nextSessions.values()].filter(session => !session.isGroup && chatState.selectedConversations.has(session.username));
   chatState.preloadTotal = list.length;
   if (!list.length) { chatState.preloadDone = 0; return true; }
   const missing = list.filter(session => !sessionWindowReady(account, session));
@@ -811,7 +815,11 @@ async function loadConversationSelection(account, request) {
   chatState.selectedConversations.clear();
   for (const id of state.selectedSessions) chatState.selectedConversations.add(id);
   chatState.requestedConversations.clear();
-  // The analysis requests survive a restart, so the buttons come back as the user left them.
+  // Group requests only live for the current backend session.
+  for (const group of state.stoppingSessions || []) {
+    chatState.groupTasks.set(group, "stopping");
+    waitForGroupStop(account, group, chatState.conversationSelectionGeneration);
+  }
   for (const id of state.requestedSessions) chatState.requestedConversations.add(id);
   chatState.selectionLoadedAccount = account;
 }
@@ -945,7 +953,7 @@ async function addAllConversations() {
     renderSessions();
     text("conversationManagerStatus", "已添加 " + chatState.selectedConversations.size + " 个会话");
     if (!chatState.currentUser) {
-      const first = [...chatState.sessions.keys()].find(id => chatState.selectedConversations.has(id));
+      const first = [...chatState.sessions.keys()].find(id => chatState.selectedConversations.has(id) && !chatState.sessions.get(id).isGroup);
       if (first) switchSession(first);
     }
   } catch {
@@ -966,13 +974,32 @@ settingsState.workerSettings = null;
  * Picking messages, regenerating one message and guidance are separate explicit requests.
  * Clicking a requested card again takes it off the automatic list.
  */
-async function requestConversationAnalysis(username) {
+async function requestConversationAnalysis(username, scope = "portrait") {
   if (!username || !chatState.sessions.has(username) || chatState.conversationSelectionBusy) return false;
   const account = chatState.currentAccount;
   const generation = chatState.conversationSelectionGeneration;
   const current = () => account === chatState.currentAccount && generation === chatState.conversationSelectionGeneration;
+  const group = chatState.sessions.get(username).isGroup;
+  if (group && chatState.groupTasks.get(username) === "stopping") return false;
   chatState.conversationSelectionBusy = true;
   const next = !chatState.requestedConversations.has(username);
+  if (group) {
+    chatState.groupTasks.set(username, next ? "starting" : "stopping");
+    if (username === chatState.currentUser) {
+      cancelLocalProfilePoll();
+      cancelApiPortraitPoll();
+      portraitState.profileGeneration++;
+      portraitState.profilePending = false;
+      if (!next) {
+        cancelRecentIntentWork();
+        cancelApiInsightWork();
+        labelState.intentRequestScope = null;
+        clearTimeout(labelState.selectedAnalysisTimer);
+      }
+      showGroupTask();
+    }
+    renderSessions();
+  }
   try {
     // Persist first: the request has to survive a restart, and the sweep must not run
     // against a list the backend does not know about yet.
@@ -986,7 +1013,17 @@ async function requestConversationAnalysis(username) {
     for (const id of state.selectedSessions) chatState.selectedConversations.add(id);
     chatState.requestedConversations.clear();
     for (const id of state.requestedSessions) chatState.requestedConversations.add(id);
+    if (group) {
+      const stopping = !next && state.stoppingSessions?.includes(username);
+      chatState.groupTasks.set(username, next ? (scope === "plus" ? "plus" : "running") : stopping ? "stopping" : "stopped");
+      if (stopping) waitForGroupStop(account, username, generation);
+    }
   } catch (error) {
+    if (current() && group) {
+      chatState.groupTasks.set(username, "failed");
+      if (username === chatState.currentUser) showGroupTask();
+      renderSessions();
+    }
     if (current()) setStripStatus(`保存分析请求失败：${error.message}`);
     return false;
   } finally {
@@ -994,6 +1031,15 @@ async function requestConversationAnalysis(username) {
   }
   renderSessions();
   if (username === chatState.currentUser) setIntentActionState(labelState.intentActionState);
+  if (group && scope === "plus") {
+    if (username === chatState.currentUser) showGroupTask();
+    return true;
+  }
+  if (group && username === chatState.currentUser && chatState.view === "persona") {
+    showGroupTask();
+    if (chatState.groupTasks.get(username) !== "stopping") void loadProfile(portraitState.activeMember, next);
+    return true;
+  }
   // A click analyses that one conversation right away. It deliberately does not depend on
   // the background switch: the button is the explicit request, the switch only governs the
   // sweep that walks the rest of the list later.
@@ -1011,8 +1057,58 @@ async function requestConversationAnalysis(username) {
  * The sidebar grants cumulative conversation analysis. Header intent requests only
  * authorize labels in the loaded message window, so they never enter this list.
  */
-function conversationAnalysisRequested(user) {
-  return Boolean(user) && chatState.requestedConversations.has(user);
+function conversationAnalysisRequested(user, scope = "portrait") {
+  const task = chatState.groupTasks?.get(user);
+  return Boolean(user) && chatState.requestedConversations.has(user) && task !== "stopping" &&
+    (scope === "plus" || task !== "plus");
+}
+function showGroupTask(status) {
+  const user = chatState.currentUser;
+  const group = chatState.sessions.get(user)?.isGroup;
+  byId("groupTaskControls").hidden = !group;
+  if (!group) return;
+  const requested = conversationAnalysisRequested(user, "plus");
+  const state = chatState.groupTasks.get(user);
+  const pending = state === "stopping" || state === "starting";
+  if (state !== "plus" && !pending && requested && status) chatState.groupTasks.set(user, status);
+  const active = chatState.groupTasks.get(user);
+  const label = { starting: "正在启动", plus: "正在分析", running: "正在分析", stopping: "正在停止",
+    stopped: "已停止", completed: "分析完成", failed: "分析失败", waiting: "等待分析" };
+  text("groupTaskStatus", label[active] || (requested ? label.running : label.waiting));
+  const button = byId("btnGroupTask");
+  button.textContent = requested || state === "stopping" ? "结束分析" : "开始分析";
+  button.disabled = pending || !chatState.selectedConversations.has(user);
+  if (!requested || pending) {
+    byId("btnRetryProfile").hidden = true;
+    byId("btnRetryApiPortrait").hidden = true;
+    byId("apiPortraitStatus").hidden = true;
+    setStripStatus("");
+  }
+}
+// A stop acknowledgement only closes admission. Wait for workers to drain before allowing restart.
+function waitForGroupStop(account, user, generation) {
+  const current = () => account === chatState.currentAccount &&
+    generation === chatState.conversationSelectionGeneration && chatState.groupTasks.get(user) === "stopping";
+  setTimeout(async () => {
+    if (!current()) return;
+    try {
+      const state = await api("/api/conversation-selection");
+      if (!current()) return;
+      if (validConversationSelection(state, account) && !state.stoppingSessions?.includes(user)) {
+        const resumed = state.requestedSessions.includes(user);
+        if (resumed) chatState.requestedConversations.add(user);
+        else chatState.requestedConversations.delete(user);
+        chatState.groupTasks.set(user, resumed ? "running" : "stopped");
+        renderSessions();
+        if (chatState.currentUser === user && chatState.view === "persona") {
+          showGroupTask();
+          void loadProfile(portraitState.activeMember);
+        }
+        return;
+      }
+    } catch { /* Keep the start button disabled until the backend confirms the stop. */ }
+    if (current()) waitForGroupStop(account, user, generation);
+  }, 1000);
 }
 function currentIntentRequestScope() {
   const scope = labelState.intentRequestScope;
@@ -1044,6 +1140,7 @@ async function analyzeConversations(list, background = false) {
   const sourceId = settingsState.modelSourceSnapshot.sourceId;
   for (const id of list) {
     if (!chatState.requestedConversations.has(id)) continue;
+    if (chatState.groupTasks?.get(id) === "plus") continue;
     if (account !== chatState.currentAccount || sourceId !== settingsState.modelSourceSnapshot.sourceId ||
         background && !settingsState.settings.backgroundAnalyze) return;
     try {
@@ -1388,7 +1485,7 @@ async function toggleConversationSelected(user) {
     for (const id of state.selectedSessions) chatState.selectedConversations.add(id);
     applyRequestedConversations(state);
     renderSessions();
-    if (selected && chatState.messageSourceReady && chatState.sessions.has(user)) {
+    if (selected && chatState.messageSourceReady && chatState.sessions.has(user) && !chatState.sessions.get(user).isGroup) {
       if (!chatState.currentUser) switchSession(user);
       else void preloadSessionWindows(account, new Map([[user, chatState.sessions.get(user)]]), chatState.sessionRequest)
         .catch(() => text("conversationManagerStatus", "已添加，消息将在点开会话时读取"));
@@ -1473,7 +1570,7 @@ async function loadSessions(retryChanged = true) {
     const nextSessions = new Map();
     for (const session of data.sessions) if (session?.username) nextSessions.set(session.username, session);
     if (!wasPartial && signature === chatState.sessionSignature &&
-        [...nextSessions.values()].filter(session => chatState.selectedConversations.has(session.username))
+        [...nextSessions.values()].filter(session => !session.isGroup && chatState.selectedConversations.has(session.username))
           .every(session => sessionWindowReady(data.account, session))) {
       completeStartup();
       return;
@@ -1504,7 +1601,7 @@ async function loadSessions(retryChanged = true) {
     try { remembered = localStorage.getItem(`last-conversation:${chatState.currentAccount}`); } catch {}
     const selected = chatState.selectedConversations.has(chatState.currentUser) && chatState.sessions.has(chatState.currentUser) ? chatState.currentUser :
       chatState.selectedConversations.has(remembered) && chatState.sessions.has(remembered) ? remembered :
-      [...chatState.sessions.keys()].find(id => chatState.selectedConversations.has(id));
+      [...chatState.sessions.keys()].find(id => chatState.selectedConversations.has(id) && !chatState.sessions.get(id).isGroup);
     if (!selected) clearUnselectedConversation();
     else if (selected !== chatState.currentUser) switchSession(selected, accountChanged);
     if (chatState.currentUser && chatState.sessions.has(chatState.currentUser)) text("chatTitle", chatState.sessions.get(chatState.currentUser).name || chatState.currentUser);
@@ -2655,6 +2752,8 @@ async function analyzeRecent(user, token, signal, signature, limit, window, targ
 }
 async function loadMessages(token = chatState.generation, poll = false, refresh = false) {
   if (!chatState.currentUser || token !== chatState.generation || chatState.historyState) return;
+  // Opening the portrait is not a request for the chat window's recent-message pipeline.
+  if (chatState.view === "persona" && chatState.sessions.get(chatState.currentUser)?.isGroup) return;
   if (chatState.messagePending) {
     if (refresh) chatState.messageRefreshQueued = true;
     return;
@@ -2827,7 +2926,11 @@ function switchView(target) {
   if (target !== "chat") clearGuidanceView();
   chatState.view = target;
   syncGuidanceMode();
-  if (target === "chat") void loadGuidance();
+  if (target === "chat") {
+    void loadGuidance();
+    if (chatState.sessions.get(chatState.currentUser)?.isGroup && !chatState.messages.length)
+      void loadMessages(chatState.generation);
+  }
   byId("chatView").classList.toggle("active", target === "chat");
   byId("personaView").classList.toggle("active", target === "persona");
   const advisorRepoView = byId("advisorRepoView");
@@ -3405,13 +3508,22 @@ function renderMembers(profile) {
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
+      groupId:user,
+      requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
+      start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
+      stop:()=>valid() && (!conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
+      cache(body,signal) {
+        if (!valid()) throw Error();
+        return api("/api/group-plus/cache",{method:"POST",
+          body:JSON.stringify({...body,account,user,sourceId:source.sourceId})},signal);
+      },
       roster: portraitState.groupMembers.map(({id,name,avatar}) => {
-        const cached = cachedProfileFor(account,user,id,sourceId) || cachedProfileFor(account,user,id);
+        const cached = cachedProfileFor(account,user,id,sourceId);
         return {id,name,avatar,profile:cached && {traits:cached.traits,summary:cached.summary,
           keywords:cached.keywords,mood:cached.mood}};
       }),
       async page(before,signal) {
-        const params = new URLSearchParams({account,user,limit:"200"});
+        const params = new URLSearchParams({account,user,limit:"200",groupAnalysis:"1"});
         if (before) params.set("before",before);
         const page = await api("/api/history?" + params,{},signal);
         historyResponseValid(page,account,user);
@@ -3748,6 +3860,7 @@ function cancelApiPortraitPoll() {
 function syncPortraitMode() {
   const apiMode = settingsState.modelSourceResolved && settingsState.modelSourceSnapshot.mode === "api";
   byId("personaDashboard").hidden = false;
+  showGroupTask();
   byId("apiPortraitStatus").hidden = !apiMode;
   if (!apiMode) byId("btnRetryApiPortrait").hidden = true;
   text("portraitSourceBadge", apiMode ? `API ${settingsState.modelSourceSnapshot.api?.model || "模型"}` : "本地 Laya");
@@ -3853,7 +3966,7 @@ function renderApiPortrait(data) {
   // the saved incremental analysis. The backend resumes from the persisted cursor and
   // sends only new/unprocessed text, and dedupes an in-flight job. A terminal error stops
   // the loop and keeps the prior portrait with an actionable Manual retry.
-  const canContinue = conversationAnalysisRequested(chatState.currentUser) &&
+  const canContinue = !data.cachedOnly && conversationAnalysisRequested(chatState.currentUser) &&
     ready && targetTexts >= 1 && contextReady && !data.suspended && !running &&
     !data.needsRebuild && !upToDate && job.status !== "error" && !submitError;
   const action = byId("btnRetryApiPortrait");
@@ -3864,6 +3977,9 @@ function renderApiPortrait(data) {
   action.hidden = !(job.status === "error" && ready || submitError || data.needsRebuild && !running && ready || canReassess);
   action.textContent = data.needsRebuild && job.status !== "error" ? "更新画像" :
     canReassess && job.status !== "error" ? "重新评估 MBTI" : "重试分析";
+  if (data.identity?.isGroup) showGroupTask(
+    job.status === "error" || submitError || !contextReady || data.inventoryStatus === "error" ? "failed" :
+    running || canContinue || !ready ? "running" : upToDate || !targetTexts ? "completed" : "waiting");
   if (canContinue && !portraitState.apiPortraitBusy) {
     void startApiPortrait(autoKey);
   }
@@ -3894,6 +4010,8 @@ async function loadApiPortrait(member = "") {
   if (portraitState.renderedApiProfileScope !== scopeKey && portraitState.renderedProfileKey !== cacheKey)
     renderCachedApiProfile(account, user, member, sourceId);
   const params = new URLSearchParams({ user });
+  const cachedOnly = user.endsWith("@chatroom") && !conversationAnalysisRequested(user);
+  if (cachedOnly) params.set("cachedOnly", "1");
   if (member) params.set("member", member);
   try {
     const data = await api("/api/model-portrait?" + params, {}, chatState.controller?.signal);
@@ -3911,10 +4029,11 @@ async function loadApiPortrait(member = "") {
     renderApiPortrait(data);
     if (data.inventoryReady) portraitState.profileSnapshotsRequireRefresh.delete(cacheKey);
     portraitState.apiPortraitReadFailures = 0;
-    if (!data.inventoryReady || ["queued", "running"].includes(data.job?.status))
+    if (!cachedOnly && !data.cachedOnly && (!data.inventoryReady || ["queued", "running"].includes(data.job?.status)))
       portraitState.apiPortraitPollTimer = setTimeout(() => { void loadApiPortrait(member); }, 2200);
   } catch (error) {
     if (token === portraitState.apiPortraitRequest && error?.name !== "AbortError") {
+      if (user.endsWith("@chatroom")) showGroupTask("failed");
       text("apiPortraitStatus", "画像读取失败，请稍后重试");
       byId("apiPortraitStatus")?.classList?.remove?.("ai-busy");
       portraitState.apiPortraitReadFailures++;
@@ -3933,6 +4052,7 @@ async function startApiPortrait(autoKey, force = false, refreshAxes = false) {
   const member = portraitState.activeMember;
   if (!account || !user || settingsState.modelSourceSnapshot.mode !== "api" || portraitState.apiPortraitBusy ||
       portraitState.apiPortraitSubmitErrors.has(autoKey) && !force) return;
+  if (chatState.sessions?.get(user)?.isGroup && !conversationAnalysisRequested(user)) return;
   if (!apiPortraitContextReady()) {
     text("apiPortraitStatus", API_PORTRAIT_CONTEXT_HINT);
     byId("apiPortraitStatus")?.classList?.remove?.("ai-busy");
@@ -3959,6 +4079,7 @@ async function startApiPortrait(autoKey, force = false, refreshAxes = false) {
         sourceId !== settingsState.modelSourceSnapshot.sourceId || member !== portraitState.activeMember) return;
     const reason = modelSourceRequestError(error);
     rememberApiPortraitSubmitError(autoKey, reason);
+    if (user.endsWith("@chatroom")) showGroupTask("failed");
     setStripStatus("分析失败，请重试");
     text("apiPortraitStatus", "API 画像提交失败（" + reason + "）");
     byId("apiPortraitStatus")?.classList?.remove?.("ai-busy");
@@ -4012,6 +4133,8 @@ async function loadProfile(member = "", retry = false) {
   const account = chatState.currentAccount;
   const user = chatState.currentUser;
   const sourceId = settingsState.modelSourceSnapshot.sourceId;
+  const cachedOnly = user.endsWith("@chatroom") && !conversationAnalysisRequested(user);
+  if (cachedOnly && ["stopping","plus"].includes(chatState.groupTasks.get(user))) return;
   const key = profileCacheKey(account, user, member);
   const previousMember = portraitState.activeMember;
   portraitState.activeMember = member;
@@ -4036,7 +4159,7 @@ async function loadProfile(member = "", retry = false) {
   portraitState.profilePending = true;
   setStripStatus(key === portraitState.renderedProfileKey ? "刷新画像中" : "读取画像中");
   try {
-    const data = await api(`/api/profile?user=${encodeURIComponent(user)}${member ? `&member=${encodeURIComponent(member)}` : ""}${retry ? "&retry=1" : ""}`, {}, chatState.controller.signal);
+    const data = await api(`/api/profile?user=${encodeURIComponent(user)}${member ? `&member=${encodeURIComponent(member)}` : ""}${cachedOnly ? "&cachedOnly=1" : retry ? "&retry=1" : ""}`, {}, chatState.controller.signal);
     if (token === portraitState.profileGeneration && account === chatState.currentAccount && user === chatState.currentUser && member === portraitState.activeMember &&
         settingsState.modelSourceResolved && settingsState.modelSourceSnapshot.mode === "local" && sourceId === settingsState.modelSourceSnapshot.sourceId) {
       if (!acceptResponseAccount(data.account)) return;
@@ -4060,7 +4183,10 @@ async function loadProfile(member = "", retry = false) {
       rememberProfile(data, account, user, member);
       portraitState.profileSnapshotsRequireRefresh.delete(key);
       updateProfileProgress(data);
-      if (["queued", "running"].includes(data.job?.status) && chatState.view === "persona") {
+      if (data.isGroup) showGroupTask(["error", "missing-model"].includes(data.job?.status) ? "failed" :
+        ["queued", "running"].includes(data.job?.status) ? "running" :
+        data.job?.checkpointComplete ? "completed" : "waiting");
+      if (!cachedOnly && ["queued", "running"].includes(data.job?.status) && chatState.view === "persona") {
         portraitState.localProfilePollTimer = setTimeout(() => {
           portraitState.localProfilePollTimer = null;
           if (token === portraitState.profileGeneration && account === chatState.currentAccount &&
@@ -4074,6 +4200,7 @@ async function loadProfile(member = "", retry = false) {
   } catch (error) {
     if (error.name !== "AbortError" && token === portraitState.profileGeneration) {
       if (handleAccountBoundaryError(error)) return;
+      if (user.endsWith("@chatroom")) showGroupTask("failed");
       const hasVisibleProfile = portraitState.renderedProfileKey === key && portraitState.profileCache.has(key);
       setStripStatus(hasVisibleProfile ? "画像刷新失败" : "画像读取失败，请重试");
       if (!hasVisibleProfile) status(byId("heroMetricBox"), "画像读取失败", () => loadProfile(member));
@@ -6593,6 +6720,10 @@ byId("btnPickClear").addEventListener("click", () => {
 });
 byId("btnPickAll").addEventListener("click", pickAllMessages);
 byId("btnPickAnalyze").addEventListener("click", submitPickedMessages);
+byId("btnGroupTask").addEventListener("click", () => {
+  if (chatState.view === "persona" && chatState.sessions.get(chatState.currentUser)?.isGroup)
+    void requestConversationAnalysis(chatState.currentUser);
+});
 byId("btnRetryProfile").addEventListener("click", () => {
   if (chatState.view === "persona" && portraitState.activeMember) void loadProfile(portraitState.activeMember, true);
   else retryAnalysis();
