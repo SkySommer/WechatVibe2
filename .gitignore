@@ -1,4 +1,5 @@
 .venv/
+.ui-venv/
 .models/
 .local/
 node_modules/

@@ -1285,6 +1285,8 @@ body.theme-light .msg-menu-item:hover { background-color: #eff1f3; }
 .api-portrait-detail strong { color: var(--text-secondary); font-weight: 500; margin-right: 8px; }
 
 /* Status Strip */
+#groupTaskControls:not([hidden]) { display: inline-flex; align-items: center; gap: 10px; }
+#btnGroupTask:disabled { opacity: .65; cursor: wait; }
 .persona-status-strip {
   background: #232325;
   border: 1px solid #333336;

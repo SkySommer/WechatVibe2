@@ -35,6 +35,7 @@ export function parseBatch(result, batch) {
   return {labels,events};
 }
 
+export const revision = instruction;
 export async function analyze(ctx) {
   const labels = Object.create(null), events = [], names = new Set(), aliases = new Map();
   function alias(user) {
@@ -44,12 +45,26 @@ export async function analyze(ctx) {
   function row(m) {
     return {时间: new Date(m.time).toLocaleString("zh-CN"), 发言:alias(m.user),
       对象:[...new Set([m.reply,...(m.mentions || [])].filter(Boolean))].map(alias),
-      内容:(m.text || m.type || "[非文本]").slice(0,200)};
+      情绪:m.emotion,意图:m.intent,内容:String(m.text || m.type || "[非文本]").slice(0,200)};
   }
   const times = new Map();
   const size = 48;
-  for (let i=0; i<ctx.messages.length; i+=size) {
-    ctx.progress("话题语义分类 · "+(1+i/size)+" / "+Math.ceil(ctx.messages.length/size));
+  let cursor = 0;
+  while (cursor < ctx.messages.length) {
+    const m = ctx.messages[cursor], label = ctx.prior?.labels?.[m.id];
+    if (typeof label !== "string") break;
+    labels[m.id] = label;
+    names.add(label);
+    alias(m.user);
+    times.set(m.id,m.time);
+    cursor++;
+  }
+  for (const e of ctx.prior?.timeline || []) {
+    if (e.ids.every(id=>times.has(id))) events.push({...e,ids:[...e.ids]});
+  }
+  const snapshot = () => ({labels,events:events.filter(e=>e.ids.length>=2),timeline:events});
+  for (let i=cursor; i<ctx.messages.length; i+=size) {
+    ctx.progress("话题语义分类 · "+(1+(i-cursor)/size)+" / "+Math.ceil((ctx.messages.length-cursor)/size));
     const batch = ctx.messages.slice(i,i+size);
     const data = {
       已有分类:[...names].slice(-24), 近期事件:events.slice(-6).map(e=>e.title),
@@ -67,8 +82,9 @@ export async function analyze(ctx) {
         last.summary = (last.summary+" "+event.summary).slice(0,320);
       } else events.push(event);
     }
+    if (i+size<ctx.messages.length) await ctx.checkpoint?.(snapshot());
   }
-  return {labels, events:events.filter(e=>e.ids.length>=2)};
+  return snapshot();
 }
 
 const bump = (map, k) => map.set(k, (map.get(k)||0)+1);

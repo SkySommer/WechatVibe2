@@ -60,6 +60,7 @@ with sync_playwright() as p:
           throw Error(key);
         }});
     }""")
+    page.click("[data-load]")
     page.wait_for_selector(".net-dot")
     assert page.evaluate("calls.length")==0
     page.once("dialog",lambda d:d.dismiss())
@@ -107,11 +108,24 @@ with sync_playwright() as p:
         const portraitState={groupMembers:[]};
         const settingsState={modelSourceSnapshot:{mode:"api",sourceId:"test",api:{model:"测试"}}};
         const cachedProfileFor=()=>null;
-        let attempt=0;
+        let attempt=0, running=false, reads=0;
+        const conversationAnalysisRequested=()=>running;
+        const requestConversationAnalysis=()=>{running=!running;return true};
+        const now=Date.now(), windows=new Map();
         const api=async(path,opts,signal)=>{
-          if(path.startsWith('/api/history?')) return {account:"test",user:"g@chatroom",
-            messages:[{id:"10",senderId:"a",replyToUser:"b",time:Date.now(),text:"出发",historyCursor:"x"}]};
+          if(path.startsWith('/api/history?')) { reads++; return {account:"test",user:"g@chatroom",
+            messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]}; }
           const args=JSON.parse(opts.body);
+          if(path==="/api/group-plus/cache"){
+            const k=JSON.stringify(args.bounds);
+            if(!windows.has(k)) windows.set(k,{ai:{}});
+            const saved=windows.get(k);
+            if(args.action==="open") return structuredClone(saved);
+            if(args.action==="labels") return {labels:{}};
+            if(["stats","pending"].includes(args.feature)) saved[args.feature]=args.value;
+            else saved.ai[args.feature]=args.value;
+            return {ok:true};
+          }
           if(!args.approved || args.user!=="g@chatroom") throw Error();
           if(++attempt===1) return new Promise((res,rej)=>signal.onabort=()=>rej(signal.reason));
           if(attempt===2) return {};
@@ -121,18 +135,37 @@ with sync_playwright() as p:
         renderMembers({isGroup:true,members:[{id:"a",name:"小明"},{id:"b",name:"小王"}]});
         """)
     page.get_by_text("群聊分析",exact=True).click()
+    page.get_by_text("等待分析",exact=False).wait_for()
+    assert page.evaluate("!running && reads===0")
+    page.click("[data-load]")
     page.wait_for_selector(".net-edge")
     page.click(".wp-ai")
     page.click("[data-stop]")
-    page.get_by_text("已取消",exact=False).wait_for()
+    page.get_by_text("已停止",exact=False).wait_for()
+    assert page.evaluate("!running")
     page.click(".wp-ai")
     page.get_by_text("重试 AI 分析").click()
     page.get_by_text("已重试").wait_for()
+    page.click("[data-x]")
+    page.wait_for_selector(".wv-plus",state="detached")
+    page.get_by_text("群聊分析",exact=True).click()
+    page.get_by_text("已重试").wait_for()
+    page.click(".wp-ai")
+    assert page.evaluate("reads===1 && attempt===3")
+    page.click("[data-load]")
+    page.wait_for_selector(".wp-ai:enabled")
+    page.click(".wp-ai")
+    assert page.evaluate("reads===2 && attempt===3")
     page.locator('input[type=date]').last.fill("2001-01-01")
     page.locator('input[type=date]').first.fill("2001-01-01")
     page.click("[data-load]")
     page.get_by_text("该时段暂无记录",exact=False).wait_for()
     assert page.locator(".wp-ai").is_disabled()
+    # Closing the dialog must stop the owned task even after the visible chat moved away.
+    page.evaluate("chatState.currentUser='other@chatroom'")
+    page.click("[data-x]")
+    page.wait_for_selector(".wv-plus",state="detached")
+    page.wait_for_function("!running", timeout=3000)
     assert not errors
     browser.close()
 server.shutdown()

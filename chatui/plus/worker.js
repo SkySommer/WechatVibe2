@@ -1,24 +1,33 @@
 import {compute} from "./network.js";
 
-export function prepare(rows, roster) {
-  const members = new Map(roster.map(m => [m.id,m]));
+export function prepare(rows, roster, prior) {
+  const members = new Map([...(prior?.members || []), ...roster].map(m => [m.id,{...m}]));
   const messages = [];
-  const seen = new Set();
+  const seen = new Set(prior?.messages.map(m=>m.id));
   for (const row of rows) {
-    if (seen.has(row.id)) continue;
-    seen.add(row.id);
+    if (seen.has(String(row.id))) continue;
+    seen.add(String(row.id));
     const user = row.senderId || "unknown";
     if (!members.has(user)) members.set(user, {id:user, name:row.senderName || "未知成员", avatar:row.senderAvatar});
     const member = members.get(user);
     member.avatar ||= row.senderAvatar;
     messages.push({id:String(row.id), user, text:row.text || "", time:row.time,
-      type:row.type, emotion:row.emotion, reply:row.replyToUser, cursor:row.historyCursor, mentions:[]});
+      type:row.type, intent:row.intent, emotion:row.emotion, reply:row.replyToUser, cursor:row.historyCursor, mentions:[]});
   }
   const names = new Map();
   for (const {id,name} of members.values()) {
     if (name) names.set(name,names.has(name) ? null : id);
   }
-  const active = new Set();
+  messages.sort((a,b)=>a.time-b.time);
+  const addressed = new Map(prior?.addressed);
+  if (prior && ((messages.length && messages[0].time < prior.messages.at(-1).time) ||
+      [...addressed].some(([name,id]) => (names.get(name) || null)!==id))) {
+    // Re-evaluate ambiguous names or late messages locally from the saved evidence.
+    messages.unshift(...prior.messages.map(m=>({...m,mentions:[]})));
+    addressed.clear();
+    prior = null;
+  }
+  const active = new Set(prior?.members.map(m=>m.id));
   for (const m of messages) {
     active.add(m.user);
     if (m.reply) {
@@ -28,6 +37,7 @@ export function prepare(rows, roster) {
     // WeChat inserts a special space after an addressed display name.
     for (const match of m.text.matchAll(/@([^@\n\u2005\u2006]{1,80})(?=[\u2005\u2006])/gu)) {
       const id = names.get(match[1]);
+      addressed.set(match[1],id || null);
       if (id && id !== m.user && !m.mentions.includes(id)) {
         m.mentions.push(id);
         active.add(id);
@@ -36,13 +46,15 @@ export function prepare(rows, roster) {
   }
   messages.sort((a,b)=>a.time-b.time);
   const people = [...active].map(id=>members.get(id));
-  return {messages,members:people,network:compute(messages,people)};
+  return {messages:prior ? prior.messages.concat(messages) : messages,
+    addressed:[...addressed],members:people,network:compute(messages,people,prior),
+    token:prior?.token};
 }
 
-if (typeof self !== "undefined") {
+if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   const pages = [];
   self.onmessage = ({data}) => {
     if (data.page) pages.push(data.page);
-    else self.postMessage(prepare(pages.reverse().flat(),data.roster));
+    else self.postMessage(prepare(pages.reverse().flat(),data.roster,data.previous));
   };
 }
