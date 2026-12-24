@@ -31,11 +31,11 @@ credentials*.json
 *.tmp
 
 # Private agent notes and delivery metadata
+# (AGENTS.md is tracked as the shared Claude/Codex dev spec)
 .codex/
 .gemini/
 .vscode/
 .idea/
-AGENTS.md
 CURRENT_TASKS.md
 *_RESULT.md
 *_REVIEW.md

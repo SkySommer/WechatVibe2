@@ -7,6 +7,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
+
+// macOS reports /var/... for tmpdir while it is a symlink to /private/var/...;
+// resolve it so the helper's symlink and path safety checks match on every platform.
+const TMP = fs.realpathSync.native(os.tmpdir());
 const { runOperation, recoverOperation, validateCandidate, atomicJournal, healthy,
   copyData, startBridge, launchClient, launchValidation, waitForValidation,
   launchFinalClient, waitForFinal, waitValidationStopped, runOnceAbsent } =
@@ -28,7 +32,7 @@ function buildClient(root, version, withLocal = false) {
   if (withLocal) put(path.join(root, "resources", "client", ".local", "account", "saved.db"), "private bytes");
 }
 function fixture() {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "wechatvibe-helper-test-"));
+  const parent = fs.mkdtempSync(path.join(TMP, "wechatvibe-helper-test-"));
   const installRoot = path.join(parent, "WechatVibe");
   const workDir = path.join(parent, ".wechatvibe-update-fixture");
   const candidatePath = path.join(workDir, "win-unpacked");
@@ -114,7 +118,7 @@ function ageJournal(workDir, timestamp) {
 }
 function cleanup(parent) {
   const absolute = path.resolve(parent);
-  if (path.dirname(absolute) !== path.resolve(os.tmpdir()) ||
+  if (path.dirname(absolute) !== path.resolve(TMP) ||
       !path.basename(absolute).startsWith("wechatvibe-helper-test-")) {
     throw new Error("unsafe fixture cleanup path");
   }
@@ -164,7 +168,7 @@ async function main() {
     } finally { cleanup(f.parent); }
   }
   {
-    const op = { workDir: path.join(os.tmpdir(), ".wechatvibe-update-fixture") };
+    const op = { workDir: path.join(TMP, ".wechatvibe-update-fixture") };
     const name = "WechatVibeUpdate-.wechatvibe-update-fixture";
     const key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
     assert.equal(runOnceAbsent(op, () => `${key}\n    ${name}    REG_SZ    recover\n`), false);
@@ -186,7 +190,7 @@ async function main() {
     child.pid = 77776;
     let unrefed = false;
     child.unref = () => { unrefed = true; };
-    const root = path.join(os.tmpdir(), "wechatvibe-visible-launch-fixture");
+    const root = path.join(TMP, "wechatvibe-visible-launch-fixture");
     const result = await launchClient(root, (program, args, options) => {
       assert.equal(program, path.join(root, "WechatVibe.exe"));
       assert.deepEqual(args, []);

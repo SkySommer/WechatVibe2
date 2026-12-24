@@ -1,0 +1,5 @@
+# 开发工具链固定版本，与 package.json engines 及 Windows CI 保持一致。
+# 安装：mise install；验证：mise current
+[tools]
+node = "24.11.1"
+python = "3.14"

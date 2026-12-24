@@ -1,5 +1,34 @@
 # WechatVibe 群聊分析
 
+## Claude 接管基线（2026-12-24）
+
+Claude Code 接管后续开发。本轮只做接管与环境基线，不修改业务功能。
+
+### 环境
+
+- macOS 开发机：mise 管理 Node 24.11.1 与 Python 3.14.11，新增仓库级 `mise.toml` 固定版本（与 `package.json` engines 及 Windows CI 一致）。全局 `python` 经 mise 指向 3.14。
+- `.venv` 按锁文件 `--no-deps` 安装；macOS 跳过 4 个 Windows 专属包（`pywin32`、`comtypes`、`uiautomation`、`wechatauto-replica`）。
+- 新增 `AGENTS.md`（Claude/Codex 共同开发规范）与 `CLAUDE.md`（指向前者）；`.gitignore` 移出对 `AGENTS.md` 的忽略以便入库共享。
+
+### 测试基线（macOS）
+
+- `npm run typecheck` 通过。
+- `npm run test:node` 829/829 通过。
+- `npm run test:scripts` 12/12 组通过。修复 3 个脚本测试的 macOS 兼容问题（仅测试夹具，不改产品代码）：macOS `os.tmpdir()` 返回 `/var/...` 而 `/var` 是 `/private/var` 的符号链接，触发更新器/辅助器的符号链接安全校验；夹具统一改用 `fs.realpathSync.native(os.tmpdir())`。涉及 `test-real-client-update-final-ready.cjs`、`test-real-client-update-helper.cjs`、`test-real-client-update-security.cjs`。
+- `npm run test:python` 无法整跑：第 2 个文件起依赖 `wechatauto`（Windows 专属）。逐文件扫描 85 个 Python 测试文件：65 通过、20 失败，归因如下：
+  - 16 个为 Windows 专属依赖（`wechatauto` 14 个、`win32crypt`、启动器命名互斥体、`ctypes.WinDLL`），macOS 不可跑，属预期；
+  - `test_real_backend.py` 账号状态 KeyError，与此前 Linux 记录一致（Windows 未重现），维持已知问题；
+  - `test_advisor_boundaries.py` 1/35 失败：macOS BSD `localtime` 对超大时间戳不抛 `OverflowError`，渲染出异常年份而未回落「时间未知」；Windows/Linux 行为正确，不改产品，记录为 macOS 已知限制；
+  - `test-launcher-port-selection.py`：`scripts/start-real-client.py` 四处直接读 `lstat().st_file_attributes`（非 Windows 无此属性，先于互斥体检查崩溃）。候选修复为按 `bridge/process_lock.py` 已有的 `getattr(..., 0)` 防护模式处理，待用户批准后下一轮实施。
+- Python 测试在 macOS 需 `TMPDIR=/private/tmp`（规避 `/var` 符号链接对 `process_lock.checked_path` 等路径安全校验的影响），已记入 AGENTS.md。
+
+### 遗留问题与下一步
+
+- `scripts/start-real-client.py` 的 `st_file_attributes` 防护（待批准）；`test_advisor_boundaries.py` 的时间戳回落是否加范围上限（涉及产品行为，待讨论）。
+- 真实 Windows 10/11 桌面验收仍未做（EXE 启动、真实群聊引用/头像、跳转、加密缓存、模型输出），沿用 Codex 记录。
+- Windows 构建继续走 GitHub Actions `Build Windows EXE`，本轮未触发。
+
+
 ## 使用
 
 在 Windows 客户端打开群聊，进入群画像，点击「群聊分析」。默认读取最近 30 个本地自然日，调整日期后点击「更新范围」。点击成员可突出直接关系，点击连线可查看双方统计。点击原话或热点标题可返回原聊天位置。

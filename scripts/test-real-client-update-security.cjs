@@ -89,7 +89,10 @@ function fakeFetch(data, changeResponse) {
 }
 
 async function main() {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wechatvibe-update-test-"));
+  // macOS reports /var/... for tmpdir while it is a symlink to /private/var/...;
+  // resolve it so the updater's path checks stay consistent on every platform.
+  const temp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),
+    "wechatvibe-update-test-"));
   try {
     // Loading an isolated copy exercises the real discovery path with a synthetic key.
     const moduleDir = path.join(temp, "module");

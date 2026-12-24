@@ -17,7 +17,10 @@ function removeFixture(root) {
 }
 
 async function main() {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "wechatvibe-final-ready-"));
+  // macOS reports /var/... for tmpdir while it is a symlink to /private/var/...;
+  // resolve it so the shell's symlink safety checks still match on every platform.
+  const parent = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),
+    "wechatvibe-final-ready-"));
   try {
     const installRoot = path.join(parent, "WechatVibe");
     const clientRoot = path.join(installRoot, "resources", "client");
