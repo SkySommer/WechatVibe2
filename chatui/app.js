@@ -3511,7 +3511,10 @@ function renderMembers(profile) {
       groupId:user,
       requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
       start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
-      stop:()=>valid() && (!conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
+      // Stopping an owned task must survive chat/view/model switches, so unlike the
+      // other hooks this only requires the same WeChat account, not the same view.
+      stop:()=>account === chatState.currentAccount &&
+        (!conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
       cache(body,signal) {
         if (!valid()) throw Error();
         return api("/api/group-plus/cache",{method:"POST",

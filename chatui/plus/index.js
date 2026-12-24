@@ -68,6 +68,7 @@ export function openPlus(host) {
     catch (e) {
       if (task.signal.aborted) return;
       if (e.name==="AbortError") return progress("已停止 · 已完成的批次可继续使用。");
+      if (e.message==="尚未开始分析") return progress("任务正在停止或尚未开始，请等停止完成后再开始分析。");
       progress("分析失败，请检查会话、模型、缓存或输出格式后重试。"+(e.status ? "（"+e.status+"）" : ""));
       if (ctx) ai.textContent = "重试 AI 分析";
     } finally { task = null; controls(); }

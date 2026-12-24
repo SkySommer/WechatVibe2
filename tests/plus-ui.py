@@ -161,6 +161,11 @@ with sync_playwright() as p:
     page.click("[data-load]")
     page.get_by_text("该时段暂无记录",exact=False).wait_for()
     assert page.locator(".wp-ai").is_disabled()
+    # Closing the dialog must stop the owned task even after the visible chat moved away.
+    page.evaluate("chatState.currentUser='other@chatroom'")
+    page.click("[data-x]")
+    page.wait_for_selector(".wv-plus",state="detached")
+    page.wait_for_function("!running", timeout=3000)
     assert not errors
     browser.close()
 server.shutdown()
