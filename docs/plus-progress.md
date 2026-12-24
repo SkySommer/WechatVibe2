@@ -49,3 +49,4 @@
 
 - 审查确认原版 .local/real-client-data 按账号 SHA-256 命名 SQLite。结果按会话、消息 ID、分析版本隔离。profile_state_v1 和 batch_progress_v1 保留情绪、意图、好感度、六维与 MBTI 累计证据；API 的标签、画像、分片账本分别按来源、协议修订、成员和分类器版本区分，画像保留 highwater、after、resume 和分片进度。保护密钥在 .local/real-client-runtime，原地升级沿用原更新器的 .local 搬迁和模型校验。
 - 第一阶段完成关系增量计算及话题增量分类。17 项合成 Node 测试通过，包括重叠分页、同名变化、部分批次追加与跨批热点合并。下一阶段接入持久化和首次导入。
+- 第二阶段完成首次启动导入。仅在全新便携版默认实例启动服务前提示。关闭原版后选择含 WechatVibe.exe 的可信目录，同一 Windows 用户验证密钥，独立备份至新目录 resources/client/.local/plus-backups，校验数据库、账号与来源后发布副本。默认本地模式，不导入原始微信库或登录凭据，不覆盖已有分析库。迁移后需正常验证微信账号并选择原来源。14 项合成迁移测试及 12 组脚本通过，包括 WAL、模拟系统保护、游标保留和失败回滚。待真实 Windows 验证。

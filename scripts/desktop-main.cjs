@@ -93,7 +93,51 @@ function failAfterCleanup(reason) {
   stopOwnedBridge(() => fail(reason));
 }
 
-app.whenReady().then(() => {
+// Run before the launcher can create an account store or schedule analysis.
+// Only bundled code in the new installation is executed.
+async function offerCacheImport(environment) {
+  const local = path.join(root, ".local");
+  const marker = path.join(local, "plus-import-choice.json");
+  if (!app.isPackaged || instanceProfile || process.argv.includes("--self-test") ||
+      environment.WECHATVIBE_UPDATE_VALIDATE || environment.WECHATVIBE_UPDATE_FINAL_READY_FILE ||
+      environment.WECHATVIBE_UPDATE_CLAIM || fs.existsSync(marker) ||
+      fs.existsSync(path.join(local, "real-client-data"))) return true;
+  const choice = await dialog.showMessageBox({
+    type: "question", title: "首次启动 · 分析缓存",
+    message: "要从原版 WechatVibe 导入本机分析缓存吗？",
+    detail: "请先完全退出原版、其他增强版窗口及后台服务。仅选择自己的可信安装目录。将独立备份并复制兼容的分析结果、受 Windows 保护的密钥与 API 模型配置，以及可用的本地模型。不会复制微信原始数据库或自动启用 API。开始新建后不再提示，已有数据不会被覆盖。",
+    buttons: ["选择原版目录", "新建并启动", "退出"], defaultId: 0, cancelId: 2,
+  });
+  if (choice.response === 2) return false;
+  if (choice.response === 0) {
+    const selection = await dialog.showOpenDialog({
+      title: "选择包含 WechatVibe.exe 的原版目录", properties: ["openDirectory"]
+    });
+    if (selection.canceled || selection.filePaths.length !== 1) return false;
+    const result = await new Promise(resolve => {
+      execFile(bundledPython, ["-B", path.join(root, "bridge", "plus_migration.py"), selection.filePaths[0]],
+        { cwd: root, env: environment, windowsHide: true, maxBuffer: 65536 },
+        (error, stdout) => {
+          try {
+            const report = JSON.parse(stdout);
+            if (typeof report.message === "string" && typeof report.ok === "boolean" &&
+                !(error && report.ok)) return resolve(report);
+          } catch (_) { /* Never show raw process output or file paths. */ }
+          resolve({ok:false,message:"无法完成导入，请检查运行环境和目录权限后重新启动。"});
+        });
+    });
+    await dialog.showMessageBox({
+      type: result.ok ? "info" : "error", title: "分析缓存迁移",
+      message: result.ok ? "导入完成" : "导入未完成，未启动分析服务",
+      detail: result.message, buttons: [result.ok ? "启动客户端" : "退出"]
+    });
+    if (!result.ok) return false;
+  }
+  fs.writeFileSync(marker, JSON.stringify({imported:choice.response===0}), {flag:"wx"});
+  return true;
+}
+
+app.whenReady().then(async () => {
   if (!profileReady) {
     fail("profile_invalid");
     return;
@@ -118,6 +162,10 @@ app.whenReady().then(() => {
   // Desktop launches derive their port from this installation, even when a
   // terminal or parent process exported an older client's CHATUI_PORT.
   delete environment.CHATUI_PORT;
+  if (!await offerCacheImport(environment)) {
+    app.quit();
+    return;
+  }
   execFile(python, [launcher, "--no-open", "--json"], {
     cwd: root, env: environment, windowsHide: true, timeout: 45000, maxBuffer: 65536,
   }, (error, stdout) => {

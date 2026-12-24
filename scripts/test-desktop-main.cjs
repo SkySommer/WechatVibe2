@@ -20,7 +20,8 @@ async function launch(isPackaged, stdout, options = {}) {
     quit: () => { calls.quit += 1; },
   };
   const fakeFs = {
-    existsSync: name => name !== options.missingFile,
+    existsSync: name => name !== options.missingFile &&
+      !(options.importResult && ["plus-import-choice.json", "real-client-data"].includes(path.basename(name))),
     mkdirSync: () => {},
     writeFileSync: (name, data) => {
       if (options.writeFailure) throw new Error('synthetic read-only directory');
@@ -30,12 +31,16 @@ async function launch(isPackaged, stdout, options = {}) {
   const fakeChild = {
     execFile: (python, args, execOptions, done) => {
       calls.launches.push({ python, args, options: execOptions });
+      if (args[0] === "-B") return queueMicrotask(() => done(null, JSON.stringify(options.importResult)));
       queueMicrotask(() => done(options.execError || null, stdout));
     },
   };
   vm.runInNewContext(source, {
     require: name => {
-      if (name === 'electron') return { app, dialog: { showErrorBox: (...args) => calls.errors.push(args) } };
+      if (name === 'electron') return { app, dialog: {
+        showMessageBox: async () => ({response:0}),
+        showOpenDialog: async () => ({filePaths:["synthetic-original"]}),
+        showErrorBox: (...args) => calls.errors.push(args) } };
       if (name === 'node:child_process') return fakeChild;
       if (name === 'node:fs') return fakeFs;
       if (name === 'node:path') return path;
@@ -70,6 +75,16 @@ function cleanupLaunches(calls) {
 }
 
 async function main() {
+  const imported = await launch(true, validResult(true), {importResult:{ok:true,message:"完成"}});
+  assert.equal(imported.calls.launches.length, 2);
+  assert.equal(path.basename(imported.calls.launches[0].args[1]), "plus_migration.py");
+  assert.equal(imported.calls.launches[0].args[2], "synthetic-original");
+  assert.equal(imported.calls.shellLoads, 1);
+  const rejected = await launch(true, validResult(true), {importResult:{ok:false,message:"占用"}});
+  assert.equal(rejected.calls.launches.length, 1);
+  assert.equal(rejected.calls.shellLoads, 0);
+  assert.equal(rejected.calls.quit, 1);
+
   const instanceId = 'a'.repeat(64);
   for (const isPackaged of [false, true]) {
     const { calls, processStub } = await launch(isPackaged, validResult(true));

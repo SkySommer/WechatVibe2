@@ -23,7 +23,7 @@ SCRIPTS = (
     "advisor-companion.cjs", "advisor-preload.cjs",
 )
 BRIDGE = (
-    "group_plus.py",
+    "group_plus.py", "plus_migration.py",
     "account_api.py", "account_store.py", "account_pin_source.py", "conversation_selection.py",
     "account_leases.py", "process_lock.py", "payload_crypto.py", "payload_recovery.py", "installation_gate.py",
     "api_pool.py", "guidance_contracts.py",
