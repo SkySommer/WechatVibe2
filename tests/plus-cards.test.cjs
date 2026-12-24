@@ -76,3 +76,26 @@ test("互动搭档只引用该组合的网络样本",async()=>{
   assert.equal(pair.winners.length,2)
   assert.match(pair.basis,/推测 1 次/)
 })
+
+test("增量角色只发送发生变化的成员",async()=>{
+  const {analyze}=await roles
+  const ctx=fixture()
+  let calls=0
+  ctx.ask=async()=>{
+    calls++
+    return {cards:[{index:0,title:"晨跑达人",tags:["坚持","活力","运动"],position:"带大家跑步",
+      review:"带头冲刺",style:"简短",role:"组织",quote:0}]}
+  }
+  const saved=await analyze(ctx)
+  const next=fixture()
+  next.ai.roles=saved
+  next.messages.push({...next.messages.at(-1),id:"7"})
+  assert.deepEqual(await analyze(next),saved)
+  assert.equal(calls,1)
+  const changed=fixture()
+  changed.ask=ctx.ask
+  changed.ai.roles=saved
+  changed.messages.push({...changed.messages[0],id:"8"})
+  await analyze(changed)
+  assert.equal(calls,2)
+})

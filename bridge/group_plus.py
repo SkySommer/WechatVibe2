@@ -28,6 +28,11 @@ def analyze(backend, request):
         epoch = backend._analysis_epoch(account, user, source)
     prompt = json.dumps(request["data"], ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(json.dumps([SYSTEM, instruction, prompt, request["key"]]).encode()).hexdigest()
+    if "bounds" in request:
+        from plus_cache import range_key, fingerprint
+        feature = {"topics-v1": "topics", "comments": "fun"}.get(request["key"], request["key"])
+        context = fingerprint([request.get("version"), request.get("members"), digest])
+        digest = f"{feature}:{range_key(request)}:batch:{context}"
     identity = (account, user, source + ":plus", digest)
 
     def validate():

@@ -3405,8 +3405,14 @@ function renderMembers(profile) {
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
+      groupId:user,
+      cache(body,signal) {
+        if (!valid()) throw Error();
+        return api("/api/group-plus/cache",{method:"POST",
+          body:JSON.stringify({...body,account,user,sourceId:source.sourceId})},signal);
+      },
       roster: portraitState.groupMembers.map(({id,name,avatar}) => {
-        const cached = cachedProfileFor(account,user,id,sourceId) || cachedProfileFor(account,user,id);
+        const cached = cachedProfileFor(account,user,id,sourceId);
         return {id,name,avatar,profile:cached && {traits:cached.traits,summary:cached.summary,
           keywords:cached.keywords,mood:cached.mood}};
       }),

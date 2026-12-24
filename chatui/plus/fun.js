@@ -1,6 +1,7 @@
-import {avatar, clean, el, quote, sample, stats} from "./roles.js";
+import {basis, avatar, clean, el, quote, sample, stats} from "./roles.js";
 
 export function awards(people,ctx) {
+  if (ctx.savedAwards) return ctx.savedAwards;
   const list = [];
   function pick(title,metric,unit,threshold,getLine) {
     const winner = people.reduce((best,p) => metric(p) > metric(best) ? p : best,people[0]);
@@ -59,6 +60,7 @@ export async function analyze(ctx) {
   const prompt = `用简体中文写群聊众生相（${ctx.style}，350字内），结合话题、接梗、组局、技术支持、互动组合和独有语言文化，末句总结全群。为每个奖项按顺序撰写一句具体生动的善意颁奖词。仅用给出的材料，证据不足就略过，不编造引语、不推断现实关系。经典片段只选样本中的行号，每类至多一条，可选类型：${categories.join("、")}。仅返回 {"article":"文章","speeches":["颁奖词"],"classics":[{"label":"金句","index":0}]}。`;
   ctx.progress("整理颁奖词与群聊记忆");
   const data = await ctx.ask("fun",prompt,{
+    历史群画像:clean(ctx.groupProfile?.summary,200),
     奖项:list.map(a=>[a.title,a.winners.map(m=>m.name),a.basis,sampleLine(a.line)]),
     主要成员:people.slice(0,12).map(({info:i})=>[i.昵称,i.发言,i.话题,i.互动对象,i.高频词]),
     样本:picks.map(i=>[i,...sampleLine(ctx.messages[i])])
@@ -73,13 +75,16 @@ export async function analyze(ctx) {
     classics.push({label:c.label,id:ctx.messages[c.index].id});
   }
 
+  const prior = new Map(ctx.force ? [] : ctx.priorFun?.comments?.map(c=>[c.id,c]));
   const comments = [];
   const roles = new Map(ctx.ai.roles?.cards?.map(c=>[c.id,c]));
   const remaining = [];
   for (const p of people) {
-    const review = roles.get(p.member.id)?.review;
-    if (review && ctx.style === "幽默锐评版") comments.push({id:p.member.id,text:review});
-    else if (p.lines.length < 5 || !p.example) comments.push({id:p.member.id,text:`留下 ${p.lines.length} 条消息，样本有限。`});
+    const card = roles.get(p.member.id), old = prior.get(p.member.id);
+    if (old?.basis === basis(p)) { comments.push(old); continue; }
+    const review = card && (card.basis == null || card.basis === basis(p)) && card.review;
+    if (review && ctx.style === "幽默锐评版") comments.push({id:p.member.id,basis:basis(p),text:review});
+    else if (p.lines.length < 5 || !p.example) comments.push({id:p.member.id,basis:basis(p),text:`留下 ${p.lines.length} 条消息，样本有限。`});
     else remaining.push(p);
   }
   for (let i=0;i<remaining.length;i+=12) {
@@ -89,7 +94,7 @@ export async function analyze(ctx) {
       batch.map(p=>[p.member.name,p.info.高频词,p.info.互动对象,p.info.话题,clean((p.phrase||p.example).text)]));
     if (!Array.isArray(result?.comments) || result.comments.length !== batch.length ||
       result.comments.some(s=>!clean(s))) throw Error("成员短评不完整，请重试");
-    batch.forEach((p,j)=>comments.push({id:p.member.id,text:clean(result.comments[j])}));
+    batch.forEach((p,j)=>comments.push({id:p.member.id,basis:basis(p),text:clean(result.comments[j])}));
   }
   return {article,comments,speeches:data.speeches.map(s=>clean(s,120)),classics,style:ctx.style};
 }
@@ -103,6 +108,8 @@ export async function render(root,ctx) {
   });
   if (ctx.signal?.aborted) return;
   const list = awards(people,ctx);
+  if (!ctx.savedAwards) await ctx.saveAwards?.(list,ctx.signal);
+  if (ctx.signal?.aborted) return;
   const ai = ctx.ai.fun?.style === ctx.style ? ctx.ai.fun : null;
   const names = new Map(ctx.members.map(m => [m.id,m.name]));
   box.append(el("h2","","群聊颁奖礼"),el("div","pc-kicker",

@@ -107,11 +107,19 @@ with sync_playwright() as p:
         const portraitState={groupMembers:[]};
         const settingsState={modelSourceSnapshot:{mode:"api",sourceId:"test",api:{model:"测试"}}};
         const cachedProfileFor=()=>null;
-        let attempt=0;
+        let attempt=0; const saved={ai:{}}, now=Date.now();
         const api=async(path,opts,signal)=>{
           if(path.startsWith('/api/history?')) return {account:"test",user:"g@chatroom",
-            messages:[{id:"10",senderId:"a",replyToUser:"b",time:Date.now(),text:"出发",historyCursor:"x"}]};
+            messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]};
           const args=JSON.parse(opts.body);
+          if(path==="/api/group-plus/cache"){
+            if(args.action==="open") return structuredClone(saved);
+            if(args.action==="labels") return {labels:{}};
+            const target=args.feature==="stats"?saved:saved.ai;
+            if(args.action==="reset") delete target[args.feature];
+            else target[args.feature]=args.value;
+            return {ok:true};
+          }
           if(!args.approved || args.user!=="g@chatroom") throw Error();
           if(++attempt===1) return new Promise((res,rej)=>signal.onabort=()=>rej(signal.reason));
           if(attempt===2) return {};
@@ -128,6 +136,15 @@ with sync_playwright() as p:
     page.click(".wp-ai")
     page.get_by_text("重试 AI 分析").click()
     page.get_by_text("已重试").wait_for()
+    page.click("[data-x]")
+    page.wait_for_selector(".wv-plus",state="detached")
+    page.get_by_text("群聊分析",exact=True).click()
+    page.get_by_text("已重试").wait_for()
+    page.click(".wp-ai")
+    assert page.evaluate("attempt===3")
+    page.click("[data-clear]")
+    page.get_by_text("已重试").wait_for(state="detached")
+    assert page.evaluate("!saved.ai.network && !!saved.stats")
     page.locator('input[type=date]').last.fill("2001-01-01")
     page.locator('input[type=date]').first.fill("2001-01-01")
     page.click("[data-load]")

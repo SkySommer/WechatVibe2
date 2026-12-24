@@ -19,7 +19,7 @@ export async function stats(ctx) {
 async function collect(ctx) {
   const people = new Map(ctx.members.map(member => [member.id, {
     member, days:new Set(), hours:new Map(), terms:new Map(), phrases:new Map(),
-    topics:new Map(), emotions:new Map(), lines:[], links:0, stickers:0,
+    topics:new Map(), intents:new Map(), emotions:new Map(), lines:[], links:0, stickers:0,
     night:0, early:0, streak:0, questions:0, particles:0, delays:0, replies:0
   }]));
   const totals = new Map();
@@ -38,6 +38,7 @@ async function collect(ctx) {
     bump(p.hours,hour);
     const topic = ctx.ai.topics?.labels?.[m.id];
     if (typeof topic === "string" && !["未分类","其他"].includes(topic)) bump(p.topics,topic);
+    if (m.intent) bump(p.intents,m.intent);
     if (typeof m.emotion === "string" && m.emotion) bump(p.emotions,m.emotion);
     run = prev?.user === m.user ? run + 1 : 1;
     if (run > p.streak) { p.streak = run; p.last = m; }
@@ -78,7 +79,8 @@ async function collect(ctx) {
       活跃小时:top(p.hours).map(([h]) => h), 两分钟内平均接话秒数:p.replies ? Math.round(p.delays/p.replies/1000) : null,
       高频词:top(p.terms,6), 特征词:top(distinctive).map(([word]) => word),
       话题:top(p.topics), 反复出现:p.phrase?.text, 表情包:p.stickers, 链接:p.links,
-      问号消息:p.questions, 语气词结尾:p.particles, 情绪:top(p.emotions),
+      问号消息:p.questions, 语气词结尾:p.particles, 情绪:top(p.emotions), 意图:top(p.intents),
+      历史高频词:profile?.keywords?.slice(0,6), 历史已分析:profile?.analyzedCount,
       互动对象:node?.partners.slice(0,3).map(key => people.get(key)?.member.name).filter(Boolean) || [],
       主动:node?.outgoing, 被动:node?.incoming, 中介中心性:node?.between, 度中心性:node?.degree,
       发起:node?.starts, 带动:node?.reach, 六维:profile?.traits?.slice(0,6) ?? profile?.styleTraits ?? profile?.axes ?? profile?.dimensions, 情绪画像:profile?.mood, 画像:clean(profile?.summary,240)
@@ -88,9 +90,21 @@ async function collect(ctx) {
 }
 
 const rolePrompt = '只基于给出的群内行为、已有画像和编号样本，用简体中文概括每位成员。看幽默、调侃、理性表达和群内分工，称号要结合具体内容、有辨识度，避免套话、MBTI或现实关系推断。不要复述原话。返回 {"cards":[{"index":0,"title":"独创称号","tags":["3至5个短标签"],"role":"主要作用","position":"一句话定位","style":"沟通风格","review":"善意趣味锐评","quote":0}]}。quote 是该成员最具辨识度发言的样本下标，从0开始。';
+export const revision = rolePrompt + "/1";
+export function basis(p) {
+  return JSON.stringify([p.lines.length,p.lines.at(-1)?.id,p.member.name,
+    p.info.主动,p.info.被动,p.info.互动对象,p.info.发起,p.info.带动]);
+}
 export async function analyze(ctx) {
-  const eligible = (await stats(ctx)).filter(p => p.lines.length >= 5 && p.example);
+  const prior = new Map(ctx.force ? [] : ctx.ai.roles?.cards?.map(c=>[c.id,c]));
   const result = [];
+  const eligible = (await stats(ctx)).filter(p => {
+    if (p.lines.length < 5 || !p.example) return false;
+    const card = prior.get(p.member.id);
+    if (card?.basis !== basis(p) || !p.lines.some(m=>m.id===card.quote)) return true;
+    result.push(card);
+    return false;
+  });
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("分析群内角色 "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
@@ -103,7 +117,7 @@ export async function analyze(ctx) {
       if (!clean(card?.title) || !Array.isArray(card.tags) || card.tags.filter(t=>clean(t)).length<3 ||
           !clean(card.position) || !clean(card.review) || !clean(card.style) || !clean(card.role)) throw Error("人物卡片格式不完整，请重试");
       const quote = Number.isInteger(card.quote) && samples[index][card.quote];
-      result.push({id:p.member.id, title:clean(card.title,24), tags:card.tags.map(t=>clean(t,10)).filter(Boolean).slice(0,5),
+      result.push({id:p.member.id, basis:basis(p), title:clean(card.title,24), tags:card.tags.map(t=>clean(t,10)).filter(Boolean).slice(0,5),
         position:clean(card.position), role:clean(card.role), style:clean(card.style), review:clean(card.review,120),
         quote:(quote || p.example).id});
     });
@@ -157,7 +171,8 @@ export async function render(root,ctx) {
   more.onclick = () => {
     more.remove();
     for (const p of people.slice(offset,offset+24)) {
-      const {member,info} = p, c = ai.get(member.id);
+      const {member,info} = p, cached = ai.get(member.id);
+      const c = cached?.basis === basis(p) ? cached : null;
       const card = el("article","pc-card");
       const head = el("div","pc-head"), copy = el("div");
       copy.append(el("div","pc-kicker",member.name+" · "+info.发言+" 条 · "+info.占比),
