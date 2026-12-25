@@ -18,6 +18,15 @@ test("话题去重、无效编号和缺失归类、真实引用",async()=>{
   assert.throws(()=>parseBatch({},rows));
 });
 
+test("字符串编号与前后缀文本同样可解析",async()=>{
+  const {parseBatch}=await lib;
+  const rows=messages.slice(0,3);
+  const ai=parseBatch({topics:[{name:"饮食",ids:["1","3"]}],events:[{title:"聚餐",summary:"吃饭",ids:["2"],quote:"2"}]},rows);
+  assert.deepEqual({...ai.labels},{m0:"饮食",m2:"饮食",m1:"未分类"});
+  assert.equal(ai.events[0].ids[0],"m1");
+  assert.equal(ai.events[0].quote,"m1");
+});
+
 test("分批保留上下文，成员筛选后趋势与总数一致",async()=>{
   const {analyze,summarize}=await lib;
   const chunks=[];

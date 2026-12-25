@@ -7,14 +7,20 @@ const clean = (s, limit) => typeof s === "string" ? s.trim().slice(0, limit) : "
 const unknown = "未分类";
 
 export function parseBatch(result, batch) {
-  const valid = n => Number.isInteger(n) && n > 0 && n <= batch.length;
+  // Models often emit sequence numbers as strings; accept both shapes.
+  const valid = n => {
+    const num = typeof n === "number" ? n :
+      typeof n === "string" && /^\s*\d+\s*$/.test(n) ? Number(n) : NaN;
+    return Number.isInteger(num) && num > 0 && num <= batch.length ? num : null;
+  };
   const labels = Object.create(null);
   const used = new Set();
   if (!Array.isArray(result?.topics)) throw new Error("话题分类格式错误，请重试");
   for (const topic of result.topics) {
     if (!Array.isArray(topic?.ids)) continue;
     for (const n of topic.ids) {
-      if (valid(n)) labels[batch[n-1].id] ??= clean(topic.name, 24) || unknown;
+      const num = valid(n);
+      if (num) labels[batch[num-1].id] ??= clean(topic.name, 24) || unknown;
     }
   }
   if (!Object.keys(labels).length) throw new Error("话题分类格式错误，请重试");
@@ -25,11 +31,12 @@ export function parseBatch(result, batch) {
     const title = clean(event.title, 48);
     const summary = clean(event.summary, 180);
     if (!title || !summary || !Array.isArray(event.ids)) continue;
-    const ids = [...new Set(event.ids.filter(valid))].sort((a,b)=>a-b)
+    const ids = [...new Set(event.ids.map(valid).filter(Boolean))].sort((a,b)=>a-b)
       .map(i=>batch[i-1].id).filter(id=>!used.has(id));
     if (!ids.length) continue;
     ids.forEach(id=>used.add(id));
-    const quote = valid(event.quote) ? batch[event.quote-1].id : null;
+    const quoted = valid(event.quote);
+    const quote = quoted ? batch[quoted-1].id : null;
     events.push({title,summary,ids,quote:ids.includes(quote) ? quote : ids[0]});
   }
   return {labels,events};

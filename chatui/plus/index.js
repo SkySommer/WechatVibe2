@@ -69,7 +69,12 @@ export function openPlus(host) {
       if (task.signal.aborted) return;
       if (e.name==="AbortError") return progress("已停止 · 已完成的批次可继续使用。");
       if (e.message==="尚未开始分析") return progress("任务正在停止或尚未开始，请等停止完成后再开始分析。");
-      progress("分析失败，请检查会话、模型、缓存或输出格式后重试。"+(e.status ? "（"+e.status+"）" : ""));
+      // Surface the concrete cause (format error text or server message) so a
+      // failing provider can be diagnosed instead of hiding behind generic text.
+      const detail = e.serverMessage ? "（"+e.serverMessage+"）" :
+        e.status ? "（"+e.status+(e.code ? " "+e.code : "")+"）" :
+        e.message ? "（"+e.message.slice(0,80)+"）" : "";
+      progress("分析失败，请检查会话、模型、缓存或输出格式后重试。"+detail);
       if (ctx) ai.textContent = "重试 AI 分析";
     } finally { task = null; controls(); }
   }

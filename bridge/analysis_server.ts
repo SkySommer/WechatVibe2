@@ -642,8 +642,10 @@ async function main(): Promise<void> {
       }
       if (cmd === "model:generate") {
         if (typeof req.system !== "string" || typeof req.prompt !== "string" ||
-            !Number.isInteger(req.maxOutputTokens) ||
-            (req.maxOutputTokens as number) < 1 || (req.maxOutputTokens as number) > 2048) {
+            (req.maxOutputTokens !== undefined &&
+              (!Number.isInteger(req.maxOutputTokens) ||
+                (req.maxOutputTokens as number) < 1 ||
+                (req.maxOutputTokens as number) > 32768))) {
           emit({ id, cmd, analysisVersion: ANALYSIS_VERSION, error: "invalid-request" });
           continue;
         }

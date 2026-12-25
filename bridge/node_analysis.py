@@ -268,10 +268,12 @@ class NodeAnalysis:
                 raise
             response_timeout = (16 if payload.get("cmd") == "model:list" else
                                 18 if payload.get("cmd") == "model:test" else
+                                # Portrait classify and group analysis batches run thinking
+                                # providers over structured JSON; the guidance turn reasons over
+                                # one conversation window. All need more than a label batch.
                                 270 if payload.get("cmd") == "model:portrait" and
                                 payload.get("phase") == "classify" else
-                                # The guidance turn reasons over one conversation window
-                                # and writes a structured reading; it needs more than a label batch.
+                                270 if payload.get("cmd") == "model:generate" else
                                 240 if payload.get("cmd") == "model:guidance" else 180)
             deadline = time.monotonic() + response_timeout
             while request_id not in self.pending and time.monotonic() < deadline and process.poll() is None:
@@ -310,10 +312,12 @@ class NodeAnalysis:
 
     def model_generate(self, protocol, base_url, api_key, model, system, prompt,
                        max_output_tokens=512):
-        response, _ = self._request({"cmd": "model:generate", "protocol": protocol,
-                                     "baseUrl": base_url, "apiKey": api_key, "model": model,
-                                     "system": system, "prompt": prompt,
-                                     "maxOutputTokens": max_output_tokens}, require_model=False)
+        payload = {"cmd": "model:generate", "protocol": protocol,
+                   "baseUrl": base_url, "apiKey": api_key, "model": model,
+                   "system": system, "prompt": prompt}
+        if max_output_tokens is not None:
+            payload["maxOutputTokens"] = max_output_tokens
+        response, _ = self._request(payload, require_model=False)
         text = response.get("text")
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError("empty-response")

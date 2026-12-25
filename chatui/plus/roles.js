@@ -110,10 +110,12 @@ export async function analyze(ctx) {
       index, ...p.info, 样本:samples[index].map(m => m.text.slice(0,120))
     })));
     batch.forEach((p,index) => {
-      const card = response?.cards?.find?.(c => c?.index === index);
+      const card = response?.cards?.find?.(c => Number(c?.index) === index);
       if (!clean(card?.title) || !Array.isArray(card.tags) || card.tags.filter(t=>clean(t)).length<3 ||
           !clean(card.position) || !clean(card.review) || !clean(card.style) || !clean(card.role)) throw Error("人物卡片格式不完整，请重试");
-      const quote = Number.isInteger(card.quote) && samples[index][card.quote];
+      const pick = typeof card.quote === "number" ? card.quote :
+        typeof card.quote === "string" && /^\s*\d+\s*$/.test(card.quote) ? Number(card.quote) : null;
+      const quote = pick !== null && samples[index][pick];
       result.push({id:p.member.id,key:memberKey(p), title:clean(card.title,24), tags:card.tags.map(t=>clean(t,10)).filter(Boolean).slice(0,5),
         position:clean(card.position), role:clean(card.role), style:clean(card.style), review:clean(card.review,120),
         quote:(quote || p.example).id});

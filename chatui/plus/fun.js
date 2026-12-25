@@ -70,9 +70,10 @@ export async function analyze(ctx) {
     data.speeches.some(s=>!clean(s)) || !Array.isArray(data.classics)) throw Error("颁奖结果不完整，请重试");
   const classics = [];
   for (const c of data.classics) {
-    if (!picks.includes(c?.index) || !categories.includes(c.label) ||
-        classics.some(v=>v.label===c.label || v.id===ctx.messages[c.index].id)) continue;
-    classics.push({label:c.label,id:ctx.messages[c.index].id});
+    const index = Number(c?.index);
+    if (!picks.includes(index) || !categories.includes(c.label) ||
+        classics.some(v=>v.label===c.label || v.id===ctx.messages[index].id)) continue;
+    classics.push({label:c.label,id:ctx.messages[index].id});
   }
 
   const earlier = new Map(prior?.comments?.map(c=>[c.id,c]));
