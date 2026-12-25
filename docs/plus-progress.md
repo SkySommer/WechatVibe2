@@ -46,6 +46,12 @@
 - 错误可见性：`api()` 对所有非 2xx 解析响应体（`error.code`/`error.serverMessage`，503 preparation 语义不变）；四页弹窗失败文案附带具体原因（格式错误文本 / 服务端消息 / 状态码），不再一律显示通用文案。
 - 验证：`test_group_plus` 新增字符串编号回归；`plus-topics` 新增字符串编号与引用解析用例；plus 相关 Node 测试 20/20 通过，桥接 13 项通过，全量 `npm test` 通过。
 
+### 修复：GLM 批次响应时间超过 model:generate 的 180 秒预算（实机反馈追加）
+
+- 现象：错误详情显示 `(timeout)`——思考型模型一批话题分类的响应时间超过 `model:generate` 固定的 180 秒响应预算（Node 连接器本身不限时，限制在 Python 侧）。
+- 修复：`model:generate` 响应预算放宽到 270 秒，与画像分类（同为「思考型模型 + 结构化 JSON」批次）对齐；guidance 240、其余命令 180 保持不变。
+- 验证：桥接测试 96 项（含 group 三套与 api_workers/insights）通过；全量 `npm test` 通过。
+
 ## 实现与边界
 
 - M1 已核对群画像、历史分页、原文跳转、模型池、加密结果库及客户端发布清单。独立界面模块位于 chatui/plus，桥接入口位于 bridge/group_plus.py。

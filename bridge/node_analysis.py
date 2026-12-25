@@ -268,10 +268,12 @@ class NodeAnalysis:
                 raise
             response_timeout = (16 if payload.get("cmd") == "model:list" else
                                 18 if payload.get("cmd") == "model:test" else
+                                # Portrait classify and group analysis batches run thinking
+                                # providers over structured JSON; the guidance turn reasons over
+                                # one conversation window. All need more than a label batch.
                                 270 if payload.get("cmd") == "model:portrait" and
                                 payload.get("phase") == "classify" else
-                                # The guidance turn reasons over one conversation window
-                                # and writes a structured reading; it needs more than a label batch.
+                                270 if payload.get("cmd") == "model:generate" else
                                 240 if payload.get("cmd") == "model:guidance" else 180)
             deadline = time.monotonic() + response_timeout
             while request_id not in self.pending and time.monotonic() < deadline and process.poll() is None:
