@@ -38,6 +38,14 @@
 - 修复（沿用画像分类器的既有方案）：非 anthropic 协议不再发送输出上限（交由服务商默认值）；anthropic 按上下文窗口放大（`max(4096, min(32768, contextTokens // 2))`）；`node_analysis.model_generate` 支持 `None` 上限并在 wire 上省略字段；`analysis_server.ts` 校验放宽到与 `generateStructured` 一致的 1–32768；顺带剥离 chat_completions 网关内联的 `<think>` 段。缓存摘要不含上限值，已缓存批次不受影响。
 - 验证：本地 mock API（anthropic 形态、思考占预算）复现 503 → 修复后同一场景 200 正常返回；`test_group_plus` 新增预算与 `<think>` 回归用例；全量 `npm test` 通过。
 
+### 修复：模型输出的常见形状偏差导致前端格式校验失败（实机反馈追加）
+
+- 现象：修复 output-truncated 后，用户在 GLM 下仍看到「分析失败…」且无状态码后缀——错误发生在前端格式校验层而非 HTTP 层。
+- 容忍常见形状（沿用 1.2.x「画像容忍常见输出形状」先例）：话题/事件/引用编号接受数字字符串（`"ids": ["1","2"]`）；角色卡 `index`/`quote` 同样接受数字字符串；趣味经典语录编号经 `Number` 归一。
+- `group_plus.py`：JSON 解析失败时尝试提取夹在前后缀文本中的 JSON 值；最终失败时报错携带输出前 120 字符（仅本地 UI 显示，不落日志）。
+- 错误可见性：`api()` 对所有非 2xx 解析响应体（`error.code`/`error.serverMessage`，503 preparation 语义不变）；四页弹窗失败文案附带具体原因（格式错误文本 / 服务端消息 / 状态码），不再一律显示通用文案。
+- 验证：`test_group_plus` 新增字符串编号回归；`plus-topics` 新增字符串编号与引用解析用例；plus 相关 Node 测试 20/20 通过，桥接 13 项通过，全量 `npm test` 通过。
+
 ## 实现与边界
 
 - M1 已核对群画像、历史分页、原文跳转、模型池、加密结果库及客户端发布清单。独立界面模块位于 chatui/plus，桥接入口位于 bridge/group_plus.py。

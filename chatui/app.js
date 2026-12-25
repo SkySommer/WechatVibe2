@@ -368,17 +368,17 @@ async function api(path, options = {}, signal, structuredError = false) {
   if (!response.ok) {
     const error = new Error(`HTTP ${response.status}`);
     error.status = response.status;
-    if (response.status === 503 || structuredError) {
-      try {
-        const body = await response.json();
-        error.code = typeof body?.error === "string" ? body.error : "";
-        const preparation = body?.preparation;
-        if (preparation && typeof preparation === "object" && typeof preparation.reason === "string" &&
-            typeof preparation.message === "string" && preparation.message.length <= 240) {
-          error.preparation = { reason: preparation.reason, message: preparation.message };
-        }
-      } catch { }
-    }
+    try {
+      const body = await response.json();
+      if (typeof body?.error === "string" && body.error) error.code = body.error;
+      if (typeof body?.message === "string" && body.message) error.serverMessage = body.message.slice(0, 160);
+      const preparation = body?.preparation;
+      if ((response.status === 503 || structuredError) && preparation &&
+          typeof preparation === "object" && typeof preparation.reason === "string" &&
+          typeof preparation.message === "string" && preparation.message.length <= 240) {
+        error.preparation = { reason: preparation.reason, message: preparation.message };
+      }
+    } catch { }
     throw error;
   }
   const data = await response.json();

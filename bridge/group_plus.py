@@ -79,9 +79,18 @@ def _generate(backend, request, scope, store, source, config, key, revision, epo
         try:
             result = json.loads(raw)
         except ValueError:
-            raise ValueError("invalid analysis JSON") from None
+            result = None
+        if result is None:
+            # Tolerate one JSON value embedded in surrounding prose.
+            start = min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=-1)
+            end = max(raw.rfind("}"), raw.rfind("]"))
+            if 0 <= start < end:
+                try:
+                    result = json.loads(raw[start:end + 1])
+                except ValueError:
+                    result = None
         if not isinstance(result, dict) or not result:
-            raise ValueError("empty analysis")
+            raise ValueError("invalid analysis JSON: " + re.sub(r"\s+", " ", raw)[:120])
         with backend.api_lock:
             validate()
             store.group_plus_save(identity, result)
