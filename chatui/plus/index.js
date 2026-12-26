@@ -258,9 +258,12 @@ export function openPlus(host) {
       const result = await host.agent({instruction:question,approved:true,bounds},signal);
       signal.throwIfAborted();
       const answer = result.answer;
+      const dismiss = el("button","wp-agent-close","关闭结果");
+      dismiss.type = "button";
+      dismiss.onclick = ()=>{ agentView.hidden = true; agentQ.value = ""; };
       agentView.replaceChildren(el("p","wp-agent-answer",
         answer && typeof answer.summary === "string" ? answer.summary :
-        JSON.stringify(answer ?? result, null, 1)));
+        JSON.stringify(answer ?? result, null, 1)), dismiss);
       progress("深度分析完成 · "+result.rounds+" 轮查询");
     });
   }
