@@ -212,7 +212,15 @@ def build(args: argparse.Namespace) -> dict:
     subprocess.run([str(node_exe), str(root / "node_modules/electron-builder/cli.js"),
                     "--win", "--dir", "--config", str(generated)],
                    cwd=root, env=environment, check=True)
+    # A client launched from a previous build's output writes runtime state into
+    # resources/client/.local; shipping it would overwrite the user's caches on
+    # update. The package must never carry any.
+    runtime_state = Path(build_dir) / "release" / "win-unpacked" / "resources" / "client" / ".local"
+    stripped_runtime = runtime_state.exists()
+    if stripped_runtime:
+        shutil.rmtree(runtime_state, ignore_errors=True)
     result = verify_package(root, build_dir, node_exe)
+    result["strippedRuntimeState"] = stripped_runtime
     (build_dir / "build-verification.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result
