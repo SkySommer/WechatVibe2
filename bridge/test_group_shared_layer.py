@@ -1,10 +1,12 @@
 """Shared-layer checks: model-independent checkpoints, standardized message table, compat reads."""
 
 import unittest
+from unittest.mock import Mock
 
 import test_api_insights
 from batch_state import BATCH_VERSION
 from backend_contracts import FINE_LABEL_SCHEMA
+from group_plus import analyze
 from group_snapshots import dispatch, digest
 from message_contracts import api_insight_scope
 
@@ -154,6 +156,61 @@ class GroupSharedLayerTests(unittest.TestCase):
         self.assertEqual(pairs, [{"repliedTo": "a", "replier": "b", "count": 2}])
         self.assertEqual(store.group_reply_pairs(account, session, bounds=[base, base + 60000]),
                          [{"repliedTo": "a", "replier": "b", "count": 1}])
+
+    def test_light_profile_routing(self):
+        import test_payload_crypto
+        generate = self.analyzer.model_generate = Mock(return_value={"text": '{"summary":"合成"}'})
+        active = self.activate()["sourceId"]
+        # A second, cheaper profile becomes the light model.
+        self.store.save_profile(None, "轻量", "responses", "https://light.test/v1",
+                                "light-model", "light-key", 32768)
+        light_id = next(item["id"] for item in self.store.public()["profiles"]
+                        if item["model"] == "light-model")
+        self.backend.model_source_light_select({"profileId": light_id})
+        body = dict(account=self.source.account, user="g@chatroom", key="topics-v1",
+                    instruction="分类", data=["x"], approved=True, sourceId=active,
+                    tier="light", version="t")
+        self.assertEqual(analyze(self.backend, body), {"summary": "合成"})
+        self.assertEqual(generate.call_args.args[3], "light-model")
+        self.assertEqual(generate.call_args.args[0], "responses")
+        # Light batches cache under the light source: repeating and switching the
+        # heavy model both reuse the same cached result.
+        analyze(self.backend, body)
+        other = self.activate(model="other-heavy", key="k2")["sourceId"]
+        analyze(self.backend, dict(body, sourceId=other))
+        self.assertEqual(generate.call_count, 1)
+        # Tier is restricted to the high-volume keys and known values.
+        with self.assertRaises(ValueError):
+            analyze(self.backend, dict(body, sourceId=active, key="roles", data=["x"]))
+        with self.assertRaises(ValueError):
+            analyze(self.backend, dict(body, sourceId=active, tier="medium"))
+        # Clearing the light pin falls back to the active source.
+        self.backend.model_source_light_select({"profileId": None})
+        self.assertEqual(analyze(self.backend, dict(body, sourceId=other)),
+                         {"summary": "合成"})
+        self.assertEqual(generate.call_args.args[3], "other-heavy")
+        self.assertEqual(generate.call_count, 2)
+
+    def test_topics_checkpoint_follows_light_source(self):
+        generate = self.analyzer.model_generate = Mock(return_value={"text": '{"summary":"合成"}'})
+        active = self.activate()["sourceId"]
+        self.store.save_profile(None, "轻量", "responses", "https://light.test/v1",
+                                "light-model", "light-key", 32768)
+        light_id = next(item["id"] for item in self.store.public()["profiles"]
+                        if item["model"] == "light-model")
+        self.backend.model_source_light_select({"profileId": light_id})
+        bounds = [1700000000000, 1700086400000]
+        self.save(active, "stats", {"messages": [], "token": "t9", "members": [], "network": {}}, bounds)
+        self.save(active, "topics", {"value": {"labels": {"m1": "日常"}}, "partial": False,
+                                     "token": "t9", "size": 1, "last": "m1"}, bounds)
+        store = self.backend._scoped_identity()[2]
+        with store.connect() as conn:
+            owners = {row[0] for row in conn.execute(
+                "SELECT source_id FROM group_plus_v1 WHERE digest LIKE '%/topics/%'")}
+        self.assertEqual(owners, {light_id + ":plus"})
+        opened = self.open(active, bounds)
+        self.assertEqual(opened["ai"]["topics"]["value"], {"labels": {"m1": "日常"}})
+        self.assertEqual(generate.call_count, 0)
 
     def test_legacy_stats_fallback(self):
         from group_snapshots import Snapshots

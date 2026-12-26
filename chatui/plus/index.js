@@ -9,6 +9,9 @@ const tabs = {network,roles,topics,fun};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
   [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
 const labels = ["关系网络","群内角色","话题热点","趣味分析"];
+// High-volume batches may run on the configured light model; its checkpoints and
+// cache identity follow the light source, so heavy-model switches keep them.
+const lightKeys = new Set(["topics-v1"]);
 const day = date => new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
 
 export function openPlus(host) {
@@ -191,7 +194,9 @@ export function openPlus(host) {
         const detail = get("[role=status]");
         if (!detail.textContent.includes("/")) progress("正在分析 · 第 "+(batch+1)+" 批");
         batch++;
-        const result = await host.ask({key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch},signal);
+        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch};
+        if (host.lightSourceId && lightKeys.has(key)) body.tier = "light";
+        const result = await host.ask(body,signal);
         signal.throwIfAborted();
         return result;
       }

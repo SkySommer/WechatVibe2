@@ -118,3 +118,10 @@
 
 - `bridge/result_store.py`：标准化消息层新增 SQL 侧预处理——`group_messages_search`（FTS5 全文检索，中文逐字分词短语匹配，无 FTS5 环境自动降级 LIKE）、`group_member_aggregates`（按成员的条数/首末时间/类型分布/24 小时时段直方图，固定 UTC+8，与 `history_browser.date_bounds` 一致）、`group_reply_pairs`（回复关系对计数）。数据源为共享消息表，不依赖任何模型；供后续 Agent 按需查询与增量影响标记使用。
 - `bridge/test_group_shared_layer.py` 新增检索/聚合/回复对测试；Python 全量 953 项中 951 通过，仅剩主干既有的 2 项失败（见上）。
+
+### 阶段 3 追加（同分支，第二层轻量模型路由）
+
+- 轻量模型档（镜像既有 assistantProfileId 旁路）：`bridge/model_source.py` 新增 `lightProfileId` 持久化、`set_light_profile`/`light_selection`，`public()` 暴露该字段；`POST /api/model-source/light` 配置（`bridge/real_http.py`、`backend_service.model_source_light_select`）。
+- 分层路由：`bridge/group_plus.py` 按 `tier:"light"` 把高频键（`topics-v1`，`LIGHT_KEYS`）路由到轻量档案；缓存与检查点身份跟随实际执行源——**切换重型模型不再作废轻量层的话题结果**；轻量档案未配置/未存密钥时回退当前源。`bridge/group_snapshots.py` 中话题检查点身份同步按源解析（`LIGHT_FEATURE_KEYS`）。
+- 前端：`chatui/plus/index.js` 对轻量键附加 `tier`（配置了轻量模型才发送）；`chatui/app.js` host 暴露 `lightSourceId`。配置入口 UI 留待界面阶段。
+- 验证：`test_group_shared_layer` 新增 2 项（轻量路由与缓存身份、话题检查点跟随轻量源）；`test_model_source` 契约更新（`lightProfileId` 字段）。Python 全量 955 项 953 过（仅剩主干既有 2 项），Node 全量 838 项全绿，typecheck 通过。

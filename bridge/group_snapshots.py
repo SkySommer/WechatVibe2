@@ -9,7 +9,11 @@ import json
 from api_portrait_statistics import valid_statistics
 from backend_contracts import LOCAL_SOURCE_ID, SHARED_GROUP_SOURCE, mood_from_progress
 from batch_state import BATCH_VERSION
-from group_plus import SYSTEM
+from group_plus import SYSTEM, LIGHT_KEYS
+
+# Feature results whose batches may run on the light model; their checkpoints
+# follow the source that actually executed them.
+LIGHT_FEATURE_KEYS = {"topics": "topics-v1"}
 from message_contracts import FINE_LABEL_SCHEMA, api_insight_scope
 from payload_crypto import PayloadUnreadable
 from portrait_contracts import api_portrait_scope
@@ -76,9 +80,10 @@ def _profiles(store, scope, source, version):
 
 
 class Snapshots:
-    def __init__(self, store, identity, version, request):
+    def __init__(self, store, identity, version, request, feature_sources=None):
         self.store = store
         self.identity = identity
+        self.feature_sources = feature_sources or {}
         self.shared_identity = (identity[0], identity[1], SHARED_GROUP_SOURCE + ":plus")
         self.versions = request.get("versions", {})
         if not isinstance(self.versions, dict):
@@ -112,9 +117,15 @@ class Snapshots:
         except PayloadUnreadable:
             return None
 
-    def read_source(self, key):
+    def _feature_identity(self, feature):
+        source = self.feature_sources.get(feature)
+        return ((self.identity[0], self.identity[1], source + ":plus")
+                if source else self.identity)
+
+    def read_source(self, key, feature=None):
+        identity = self._feature_identity(feature) if feature else self.identity
         try:
-            return self.store.group_plus_get((*self.identity, key))
+            return self.store.group_plus_get((*identity, key))
         except PayloadUnreadable:
             return None
 
@@ -161,7 +172,7 @@ class Snapshots:
         if stats:
             for feature in FEATURES:
                 for style in STYLES if feature == "fun" else ("",):
-                    value = self.read_source(self.key(feature, style))
+                    value = self.read_source(self.key(feature, style), feature)
                     if value:
                         ai[style or feature] = value
         return dict(stats=stats, ai=ai, pending=pending, lastBounds=self.latest)
@@ -203,7 +214,7 @@ class Snapshots:
                                (*self.shared_identity, prefix + "reset", self.store.cipher.dumps({})))
             return
         payload = self.store.cipher.dumps(value)
-        identity = self.shared_identity if feature == "stats" else self.identity
+        identity = self.shared_identity if feature == "stats" else self._feature_identity(feature)
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             validate()
@@ -222,7 +233,8 @@ class Snapshots:
                         db.execute("INSERT OR IGNORE INTO group_plus_v1 "
                                    "SELECT account,session,source_id,?,payload FROM group_plus_v1 "
                                    "WHERE account=? AND session=? AND source_id=? AND digest=?",
-                                   (dest, *self.identity, prior + dest[len(self.window):]))
+                                   (dest, *self._feature_identity(name),
+                                    prior + dest[len(self.window):]))
             if feature == "stats":
                 db.execute("INSERT OR REPLACE INTO group_plus_v1 VALUES (?,?,?,?,?)",
                            (*self.shared_identity, self.start_key, pointer))
@@ -263,7 +275,11 @@ def dispatch(backend, request):
         return {"labels": data}
     version = (backend.analyzer.analysis_version() if source == LOCAL_SOURCE_ID
                else backend.api_portrait_analyzer.portrait_version())
-    snapshots = Snapshots(store, (account, user, source + ":plus"), version, request)
+    light = backend.plus_light_snapshot()
+    feature_sources = ({name: light[0] for name in LIGHT_FEATURE_KEYS}
+                       if light is not None and light[2] else {})
+    snapshots = Snapshots(store, (account, user, source + ":plus"), version, request,
+                          feature_sources=feature_sources)
     if action == "open":
         result = snapshots.open()
         result["profiles"] = _profiles(store, (account, user), source, version)

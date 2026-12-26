@@ -3508,6 +3508,7 @@ function renderMembers(profile) {
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
+      lightSourceId: source.lightProfileId || undefined,
       groupId:user,
       requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
       start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),

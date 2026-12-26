@@ -1334,6 +1334,33 @@ class Backend:
         if self.closing or self.model_source_revision != revision:
             raise ModelSourceUnavailable("model source changed during connection test")
 
+    def plus_light_snapshot(self):
+        """The configured light model for high-volume group batches, or None.
+
+        Same critical-section discipline as _api_source_snapshot: the endpoint
+        decision, config copy and key resolution stay atomic. The light profile's
+        own cache identity keeps its results alive across heavy-model switches.
+        """
+        with self.api_lock:
+            selected = self.model_source_store.light_selection()
+            if not selected:
+                return None
+            config = {key: selected["api"][key]
+                      for key in ("protocol", "baseUrl", "model", "contextTokens")}
+            return (selected["sourceId"], config,
+                    self.model_source_store.resolve_key(config["protocol"], config["baseUrl"],
+                                                        None, profile_id=selected["api"]["id"]))
+
+    def model_source_light_select(self, request):
+        """Configure which saved profile runs layer-2 batches; None falls back to active."""
+        if not isinstance(request, dict) or set(request) != {"profileId"}:
+            raise ValueError("invalid model source request")
+        profile_id = request["profileId"]
+        self.model_source_store.set_light_profile(profile_id)
+        with self.api_lock:
+            return {"profileId": profile_id, "sourceId": self.active_model_source_id,
+                    "revision": self.model_source_revision}
+
     def _api_subject_summary(self, store, account, user, source_id, subject):
         """A short saved description of one subject, or "" when nothing is stored yet.
 

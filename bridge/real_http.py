@@ -348,7 +348,7 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 return
             model_endpoints = ("/api/model-source/list", "/api/model-source/test",
                                "/api/model-source/activate", "/api/model-source/select",
-                               "/api/model-source/clear-key",
+                               "/api/model-source/light", "/api/model-source/clear-key",
                                "/api/model-source/profiles", "/api/model-source/profiles/delete")
             if endpoint not in ("/api/group-plus/cache", "/api/group-plus", "/api/analyze", "/api/predict-reply", "/api/messages/batch",
                                  "/api/runtime", "/api/local-model", "/api/model-insights",
@@ -395,6 +395,8 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                             return self.send(200, backend.model_source_activate(request))
                         if endpoint == "/api/model-source/select":
                             return self.send(200, backend.model_source_select(request))
+                        if endpoint == "/api/model-source/light":
+                            return self.send(200, backend.model_source_light_select(request))
                         if endpoint == "/api/model-source/profiles":
                             return self.send(200, backend.model_source_profile_save(request))
                         if endpoint == "/api/model-source/profiles/delete":
