@@ -200,3 +200,24 @@ class CleanPortableBuildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClientStageGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[1]
+
+    def test_real_source_has_no_stage_gaps(self):
+        self.assertEqual(stage.client_stage_gaps(self.root), set())
+
+    def test_removed_allowlist_entry_is_detected(self):
+        original = list(stage.PUBLIC_FILES)
+        stage.PUBLIC_FILES = [item for item in original
+                              if item != "chatui/plus/summaries.js"]
+        try:
+            self.assertIn("chatui/plus/summaries.js", stage.client_stage_gaps(self.root))
+        finally:
+            stage.PUBLIC_FILES = original
+
+
+if __name__ == "__main__":
+    unittest.main()
