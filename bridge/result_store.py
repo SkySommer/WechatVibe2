@@ -1009,6 +1009,27 @@ class ResultStore:
                 " GROUP BY r.sender_id,m.sender_id ORDER BY COUNT(*) DESC LIMIT ?", params).fetchall()
         return [{"repliedTo": row[0], "replier": row[1], "count": row[2]} for row in rows]
 
+    def group_message_overview(self, account, session, bounds=None, days=60):
+        """Totals and the most recent per-day counts for one group window."""
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        where = " WHERE " + " AND ".join(filters)
+        with self.connect() as conn:
+            total, members, first, last = conn.execute(
+                "SELECT COUNT(*),COUNT(DISTINCT m.sender_id),MIN(m.time),MAX(m.time) "
+                "FROM group_messages_v1 m" + where, params).fetchone()
+            # Local days are fixed UTC+8 (see history_browser.date_bounds).
+            buckets = conn.execute(
+                "SELECT CAST((m.time+28800000)/86400000 AS INTEGER) AS day,COUNT(*) "
+                "FROM group_messages_v1 m" + where +
+                " GROUP BY day ORDER BY day DESC LIMIT ?", (*params, max(1, int(days)))).fetchall()
+        return {"count": total, "members": members, "first": first, "last": last,
+                "days": [{"start": day * 86400000 - 28800000, "count": count}
+                         for day, count in buckets]}
+
     def group_plus_save(self, identity, result):
         payload = self.cipher.dumps(result)
         with self.connect() as conn:

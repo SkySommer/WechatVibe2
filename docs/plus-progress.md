@@ -125,3 +125,10 @@
 - 分层路由：`bridge/group_plus.py` 按 `tier:"light"` 把高频键（`topics-v1`，`LIGHT_KEYS`）路由到轻量档案；缓存与检查点身份跟随实际执行源——**切换重型模型不再作废轻量层的话题结果**；轻量档案未配置/未存密钥时回退当前源。`bridge/group_snapshots.py` 中话题检查点身份同步按源解析（`LIGHT_FEATURE_KEYS`）。
 - 前端：`chatui/plus/index.js` 对轻量键附加 `tier`（配置了轻量模型才发送）；`chatui/app.js` host 暴露 `lightSourceId`。配置入口 UI 留待界面阶段。
 - 验证：`test_group_shared_layer` 新增 2 项（轻量路由与缓存身份、话题检查点跟随轻量源）；`test_model_source` 契约更新（`lightProfileId` 字段）。Python 全量 955 项 953 过（仅剩主干既有 2 项），Node 全量 838 项全绿，typecheck 通过。
+
+### 阶段 4 追加（同分支，第三层 Agent 编排）
+
+- 受控查询面（`bridge/agent_tools.py`）：`AgentQueries` 封装 5 个硬上限工具——`overview`（总量/成员数/每日计数）、`member_stats`、`reply_pairs`、`search_messages`（≤30 条/查询长度≤64 字）、`member_profiles`（已保存画像摘要），整个运行共享 6 万字符结果预算，超限抛 `BudgetExhausted` 并在循环内转为「请基于已有信息作答」提示。只读共享消息层与既有分析结果，绝不直读微信库。
+- 编排循环（`bridge/group_agent.py`，`POST /api/group-agent`）：协议无关的有界工具循环——每轮模型返回一个 JSON（`queries` 或 `answer`），后端执行查询并回灌，最多 6 轮；沿用 group_plus 的租约/epoch/防注入纪律，运行在当前（重型）模型上。容错解析抽为 `group_plus.parse_model_json` 复用。
+- 新增仓库查询 `group_message_overview`（总量 + 最近 60 天每日计数，固定 UTC+8）。
+- 验证：新增 `bridge/test_group_agent.py` 4 项（查询面与上限、两轮循环到答案、预算耗尽与轮次上限、请求校验）；Python 全量 959 项 957 过（仅剩主干既有 2 项）。
