@@ -20,6 +20,12 @@
 .wv-plus>header [data-x] {margin-left:auto; font-size:20px}
 .wp-tools {padding:14px 20px 4px; font-size:13px}
 .wp-tools .wp-ai {margin-left:auto}
+.wp-tools .wp-agent-q {flex:1 1 220px; min-width:160px}
+.wp-tools .wp-agent {font-weight:600}
+.wv-plus>.wp-meta {padding:2px 21px 0; font-size:12px; opacity:.62}
+.wv-plus>.wp-agent-view {margin:4px 20px 0; padding:10px 14px; border:1px solid var(--border-color);
+  border-radius:10px; background:var(--bg-bubble-left); font-size:13px; white-space:pre-wrap}
+.wp-agent-view[hidden] {display:none}
 .wv-plus>[role=status] {padding:4px 21px 12px; font-size:12px; opacity:.78}
 .wp-body {overflow:auto; padding:0 20px 20px; flex:1; min-height:0}
 body:not(.theme-light) .wp-tools input {color-scheme:dark}

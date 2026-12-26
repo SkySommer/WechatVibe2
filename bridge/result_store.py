@@ -138,6 +138,11 @@ class ResultStore:
             conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, highwater TEXT, count INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
                          "PRIMARY KEY(account,session))")
+            # Token accounting per executed batch; cache hits never touch this table.
+            conn.execute("CREATE TABLE IF NOT EXISTS group_usage_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, source_id TEXT NOT NULL, feature TEXT NOT NULL, "
+                         "calls INTEGER NOT NULL, input_tokens INTEGER NOT NULL, "
+                         "output_tokens INTEGER NOT NULL, PRIMARY KEY(account,session,source_id,feature))")
             # Full-text retrieval for the analysis queries (agent stage). Chinese has no
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
@@ -1035,6 +1040,30 @@ class ResultStore:
         with self.connect() as conn:
             conn.execute("INSERT OR REPLACE INTO group_plus_v1 VALUES (?,?,?,?,?)", (*identity, payload))
 
+    def group_usage_add(self, account, session, source_id, feature, usage):
+        """Accumulate one executed batch's token usage; None/blank usage is a no-op."""
+        if not isinstance(usage, dict):
+            return
+        input_tokens = usage.get("input_tokens", usage.get("prompt_tokens"))
+        output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
+        if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+            return
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO group_usage_v1 VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT(account,session,source_id,feature) DO UPDATE SET "
+                "calls=calls+1,input_tokens=input_tokens+excluded.input_tokens,"
+                "output_tokens=output_tokens+excluded.output_tokens",
+                (account, session, source_id, feature, 1, max(0, input_tokens), max(0, output_tokens)))
+
+    def group_usage_totals(self, account, session):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT source_id,feature,calls,input_tokens,output_tokens FROM group_usage_v1 "
+                "WHERE account=? AND session=? ORDER BY source_id,feature", (account, session)).fetchall()
+        return [{"sourceId": row[0], "feature": row[1], "calls": row[2],
+                 "inputTokens": row[3], "outputTokens": row[4]} for row in rows]
+
     def clear_analysis_cache(self, account, source_id):
         with self.connect() as conn:
             if source_id == LOCAL_SOURCE_ID:
@@ -1052,6 +1081,9 @@ class ResultStore:
                 for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1", "group_plus_v1"):
                     conn.execute(f"DELETE FROM {table} WHERE account=? AND source_id LIKE ?",
                                  (account, source_id + ":%"))
+                # Usage rows carry the bare source id (no ":plus" namespace).
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND (source_id LIKE ? OR source_id=?)",
+                             (account, source_id + ":%", source_id))
                 # A saved source record with zero rows may still carry stale config/job
                 # state, so clearing it must remove that record too.
                 conn.execute("DELETE FROM api_source_meta_v1 WHERE account=? AND source_id=?",
@@ -1088,6 +1120,7 @@ class ResultStore:
                 # The shared group-view checkpoints belong to the session scope.
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, SHARED_GROUP_SOURCE + ":plus"))
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND session=?", (account, user))
                 message_tables = ("results_v2", "analysis_skips", "fine_results_v1", "fine_skips_v1",
                                   "profile_tokens_v1", "profile_tokens_ready_v1") if subject is None else ()
                 for table in message_tables:
@@ -1120,6 +1153,7 @@ class ResultStore:
                              (account, user, source_id.split(":")[0] + ":plus"))
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, SHARED_GROUP_SOURCE + ":plus"))
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND session=?", (account, user))
                 query = "DELETE FROM api_portrait_v1 WHERE account=? AND session=? AND " + source_query
                 if subject is not None:
                     query += " AND subject=?"

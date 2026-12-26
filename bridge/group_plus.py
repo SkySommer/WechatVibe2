@@ -112,6 +112,7 @@ def _generate(backend, request, scope, store, source, config, key, revision, epo
         with backend.api_lock:
             validate()
             store.group_plus_save(identity, result)
+            store.group_usage_add(account, user, source, request["key"], response.get("usage"))
         return result
     finally:
         with backend.api_lock:

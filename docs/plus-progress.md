@@ -132,3 +132,10 @@
 - 编排循环（`bridge/group_agent.py`，`POST /api/group-agent`）：协议无关的有界工具循环——每轮模型返回一个 JSON（`queries` 或 `answer`），后端执行查询并回灌，最多 6 轮；沿用 group_plus 的租约/epoch/防注入纪律，运行在当前（重型）模型上。容错解析抽为 `group_plus.parse_model_json` 复用。
 - 新增仓库查询 `group_message_overview`（总量 + 最近 60 天每日计数，固定 UTC+8）。
 - 验证：新增 `bridge/test_group_agent.py` 4 项（查询面与上限、两轮循环到答案、预算耗尽与轮次上限、请求校验）；Python 全量 959 项 957 过（仅剩主干既有 2 项）。
+
+### 阶段 5 追加（同分支，界面与反馈闭环）
+
+- Token 用量记账：`group_usage_v1` 按源×功能累计执行批次（缓存命中不记账），`open` 响应带回 `usage`；按源清除/按会话清除同步清账（usage 行存裸源 id，清理条件含精确匹配）。
+- 设置界面：API 配置区新增「轻量模型（话题等高频批次）」选择（`chatui/index.html` + `chatui/app.js` 的 `syncLightProfileSelect`/`setLightProfile`，变更即写 `/api/model-source/light` 并刷新模型快照）。
+- 四页弹窗（`chatui/plus/index.js`）：新增缓存元信息行（统计有无、已缓存页签、累计 Token、轻量模型标注）与「深度分析」入口（输入指令 → `/api/group-agent` 有界循环 → 渲染回答，可随时结束分析）；controls 同步禁用新控件。
+- 验证：`tests/plus-ui.py` Playwright 全场景通过（修一处 harness 沙箱兼容——host 的轻量模型名改从快照 profiles 解析，不引用未注入的 modelProfiles）；Node 全量 838 项全绿；index/app/resume 语法校验通过；Python 组套件 23 项（含新增 usage 记账 1 项）全过。

@@ -175,7 +175,8 @@ class Snapshots:
                     value = self.read_source(self.key(feature, style), feature)
                     if value:
                         ai[style or feature] = value
-        return dict(stats=stats, ai=ai, pending=pending, lastBounds=self.latest)
+        return dict(stats=stats, ai=ai, pending=pending, lastBounds=self.latest,
+                    usage=self.store.group_usage_totals(self.identity[0], self.identity[1]))
 
     def save(self, request, validate):
         feature, value = request.get("feature"), request.get("value")

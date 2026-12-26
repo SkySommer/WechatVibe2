@@ -212,6 +212,37 @@ class GroupSharedLayerTests(unittest.TestCase):
         self.assertEqual(opened["ai"]["topics"]["value"], {"labels": {"m1": "日常"}})
         self.assertEqual(generate.call_count, 0)
 
+    def test_usage_accounting(self):
+        from unittest.mock import Mock
+        generate = self.analyzer.model_generate = Mock(return_value={
+            "text": '{"summary":"合成"}',
+            "usage": {"input_tokens": 100, "output_tokens": 20}})
+        active = self.activate()["sourceId"]
+        body = dict(account=self.source.account, user="g@chatroom", key="network",
+                    instruction="总结", data=["x"], approved=True, sourceId=active)
+        analyze(self.backend, body)
+        analyze(self.backend, body)
+        # A cache hit records nothing extra; only executed batches accumulate.
+        self.assertEqual(generate.call_count, 1)
+        totals = dispatch(self.backend, {"account": self.source.account, "user": "g@chatroom",
+                                         "sourceId": active, "action": "open",
+                                         "bounds": [1700000000000, 1700086400000],
+                                         "versions": {}})["usage"]
+        self.assertEqual(totals, [{"sourceId": active, "feature": "network", "calls": 1,
+                                   "inputTokens": 100, "outputTokens": 20}])
+        store = self.backend._scoped_identity()[2]
+        store.group_usage_add(self.source.account, "g@chatroom", active, "topics-v1",
+                              {"prompt_tokens": 50, "completion_tokens": 5})
+        totals = store.group_usage_totals(self.source.account, "g@chatroom")
+        self.assertEqual(len(totals), 2)
+        # Per-source clearing removes that source's accounting; scope clears remove all.
+        store.clear_analysis_cache(self.source.account, active)
+        self.assertEqual(store.group_usage_totals(self.source.account, "g@chatroom"), [])
+        store.group_usage_add(self.source.account, "g@chatroom", active, "network",
+                              {"input_tokens": 1, "output_tokens": 1})
+        store.clear_scope(self.source.account, "g@chatroom", active)
+        self.assertEqual(store.group_usage_totals(self.source.account, "g@chatroom"), [])
+
     def test_legacy_stats_fallback(self):
         from group_snapshots import Snapshots
         source_id = self.activate()["sourceId"]

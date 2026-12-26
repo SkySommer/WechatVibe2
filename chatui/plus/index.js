@@ -1,4 +1,5 @@
 import * as network from "./network.js";
+import {el} from "./roles.js";
 import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
@@ -25,11 +26,16 @@ export function openPlus(host) {
       <select aria-label="总结风格" hidden><option>幽默锐评版</option><option>客观分析版</option><option>温情回忆版</option></select>
       <button class="wp-ai">本页 AI 分析</button><button data-force>重新分析</button>
       <button data-stop hidden>结束分析</button>
+      <input class="wp-agent-q" type="text" maxlength="500" placeholder="深度分析：例如「这个群谁最有影响力？」" autocomplete="off" spellcheck="false">
+      <button class="wp-agent">深度分析</button>
     </section>
-    <div role="status"></div><div class="wp-body"></div>`;
+    <div class="wp-meta" role="note"></div>
+    <div role="status"></div>
+    <div class="wp-agent-view" hidden></div><div class="wp-body"></div>`;
   const get = s => dialog.querySelector(s);
   const [start,end] = dialog.querySelectorAll("input");
   const style = get("select"), body = get(".wp-body"), ai = get(".wp-ai");
+  const agentQ = get(".wp-agent-q"), agent = get(".wp-agent"), agentView = get(".wp-agent-view");
   const force = get("[data-force]"), stop = get("[data-stop]");
   const today = new Date(), first = new Date();
   first.setDate(today.getDate()-29);
@@ -45,14 +51,29 @@ export function openPlus(host) {
   const ready = () => progress("分析完成 · "+range+" · "+ctx.messages.length+" 条消息 · "+ctx.members.length+" 位成员"+
     (ctx.messages.length ? (records[slot()]?.partial ? " · 本页有未完成批次，可继续分析" : "") : " · 该时段暂无记录"));
   function controls() {
-    for (const el of dialog.querySelectorAll("input,select,nav button,[data-load]")) el.disabled = !!task || stopping;
-    ai.disabled = force.disabled = !!task || stopping || !ctx?.messages.length;
+    for (const control of dialog.querySelectorAll("input,select,nav button,[data-load]")) control.disabled = !!task || stopping;
+    ai.disabled = force.disabled = agent.disabled = !!task || stopping || !ctx?.messages.length;
+    agentQ.disabled = !!task || stopping;
     stop.hidden = !task && !host.requested?.() && !stopping;
     stop.disabled = stopping;
     get("[data-load]").textContent = host.requested?.() ? "更新范围" : "开始分析";
   }
   async function cache(args,signal) {
     return host.cache ? host.cache({bounds,versions,...args},signal) : {};
+  }
+  const compact = value => value >= 1000000 ? (value/1000000).toFixed(1)+"M" :
+    value >= 1000 ? (value/1000).toFixed(1)+"k" : String(value||0);
+  function renderMeta(saved) {
+    const meta = get(".wp-meta");
+    if (!meta) return;
+    const names = Object.keys(saved.ai || {});
+    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味"};
+    const cached = names.length ? names.map(name=>label[name]||name).join("/")+ " 已有缓存" : "暂无 AI 缓存";
+    const usage = (saved.usage || []).reduce((sum,row)=>({calls:sum.calls+row.calls,
+      in:sum.in+row.inputTokens, out:sum.out+row.outputTokens}), {calls:0,in:0,out:0});
+    const tokens = usage.calls ? ` · 用量：入 ${compact(usage.in)} / 出 ${compact(usage.out)}（${usage.calls} 次）` : "";
+    const light = host.lightModel ? ` · 话题批次：轻量模型「${host.lightModel}」` : "";
+    meta.textContent = `缓存：统计${saved.stats ? "✓" : "✗"} · ${cached}${tokens}${light}`;
   }
   async function begin(signal) {
     signal.throwIfAborted();
@@ -129,6 +150,7 @@ export function openPlus(host) {
       progress("正在加载缓存…");
       const saved = await cache({action:"open",latest},signal);
       signal.throwIfAborted();
+      renderMeta(saved);
       if (latest && saved.lastBounds) {
         bounds = saved.lastBounds;
         start.value = day(new Date(bounds[0]));
@@ -224,6 +246,26 @@ export function openPlus(host) {
   });
   ai.onclick = ()=>generate(false);
   force.onclick = ()=>generate(true);
+  function deepAnalysis() {
+    const question = agentQ.value.trim();
+    if (!question || task || stopping) return;
+    if (!host.agent) return progress("当前版本不支持深度分析。");
+    run(async signal=>{
+      await begin(signal);
+      agentView.hidden = false;
+      agentView.replaceChildren(el("p","wp-agent-status","深度分析 · 查询与分析中，可随时结束分析…"));
+      progress("深度分析 · 运行中…");
+      const result = await host.agent({instruction:question,approved:true,bounds},signal);
+      signal.throwIfAborted();
+      const answer = result.answer;
+      agentView.replaceChildren(el("p","wp-agent-answer",
+        answer && typeof answer.summary === "string" ? answer.summary :
+        JSON.stringify(answer ?? result, null, 1)));
+      progress("深度分析完成 · "+result.rounds+" 轮查询");
+    });
+  }
+  agent.onclick = deepAnalysis;
+  agentQ.addEventListener("keydown", event=>{ if (event.key==="Enter") { event.preventDefault(); deepAnalysis(); } });
   stop.onclick = async ()=>{
     if (stopping) return;
     stopping = true;
