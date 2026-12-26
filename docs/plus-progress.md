@@ -113,3 +113,8 @@
 - 旧检查点若含历史标签数据（升级前写入），在共享统计回退读取时原样呈现，重新分析一次即被无标签版本覆盖。
 - 2 项主干既有测试失败未在本轮处理；`group_snapshots` 模块直连 SQL 的模式系沿袭既有代码，后续可下沉仓储层。
 - 本阶段为三层架构第 1 步；后续阶段（第一层预处理服务化、第二层轻量批量、第三层 Agent、增量与缓存、UI 与构建）另行迭代。
+
+### 阶段 2 追加（同分支，第一层预处理）
+
+- `bridge/result_store.py`：标准化消息层新增 SQL 侧预处理——`group_messages_search`（FTS5 全文检索，中文逐字分词短语匹配，无 FTS5 环境自动降级 LIKE）、`group_member_aggregates`（按成员的条数/首末时间/类型分布/24 小时时段直方图，固定 UTC+8，与 `history_browser.date_bounds` 一致）、`group_reply_pairs`（回复关系对计数）。数据源为共享消息表，不依赖任何模型；供后续 Agent 按需查询与增量影响标记使用。
+- `bridge/test_group_shared_layer.py` 新增检索/聚合/回复对测试；Python 全量 953 项中 951 通过，仅剩主干既有的 2 项失败（见上）。

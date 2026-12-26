@@ -69,6 +69,7 @@ class ResultStore:
         self.cipher = (_BackedPayloadCipher(self, cipher) if isinstance(cipher, PayloadCipher)
                        else cipher if cipher is not None else json)
         self.profile_lock = threading.RLock()
+        self.fts_enabled = False
         with self.connect() as conn:
             # Serialize first-time schema creation and nullable-column migration.
             conn.execute("BEGIN IMMEDIATE")
@@ -137,6 +138,22 @@ class ResultStore:
             conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, highwater TEXT, count INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
                          "PRIMARY KEY(account,session))")
+            # Full-text retrieval for the analysis queries (agent stage). Chinese has no
+            # word boundaries, so rows index one token per character and searches run as
+            # quoted phrases; partial Latin substrings are not matched.
+            table_present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "group_messages_fts" in table_present:
+                self.fts_enabled = True
+            else:
+                try:
+                    conn.execute("CREATE VIRTUAL TABLE group_messages_fts USING fts5(body)")
+                    self.fts_enabled = True
+                    if "group_messages_v1" in table_present:
+                        backfill = conn.execute("SELECT rowid,text FROM group_messages_v1").fetchall()
+                        conn.executemany("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
+                                         [(rowid, " ".join(text)) for rowid, text in backfill])
+                except sqlite3.OperationalError:
+                    self.fts_enabled = False
             conn.execute("CREATE TABLE IF NOT EXISTS api_guidance_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, subject TEXT NOT NULL, "
                          "revision TEXT NOT NULL, scenario TEXT NOT NULL, analyze_self INTEGER NOT NULL, "
@@ -872,6 +889,9 @@ class ResultStore:
                  str(row.get("senderId") or ""), str(row.get("senderName") or ""),
                  str(row.get("kind") or "other"), str(row.get("type") or ""), text,
                  int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest))
+            if cursor.rowcount and self.fts_enabled:
+                conn.execute("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
+                             (cursor.lastrowid, " ".join(text)))
             inserted += cursor.rowcount
         return inserted
 
@@ -916,6 +936,78 @@ class ResultStore:
             row = conn.execute("SELECT highwater,count,updated_at FROM group_message_inventory_v1 "
                                "WHERE account=? AND session=?", (account, session)).fetchone()
         return {"highwater": row[0], "count": row[1], "updatedAt": row[2]} if row else None
+
+    def group_messages_search(self, account, session, query, *, sender=None, bounds=None, limit=50):
+        """Substring retrieval over the standardized layer (2+ characters)."""
+        query = str(query or "").strip()
+        if not query:
+            raise ValueError("empty search query")
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if sender:
+            filters.append("m.sender_id=?")
+            params.append(sender)
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        if self.fts_enabled:
+            match = '"' + " ".join(query).replace('"', '""') + '"'
+            filters.append("group_messages_fts MATCH ?")
+            params.append(match)
+        else:
+            filters.append("m.text LIKE ? ESCAPE '\\'")
+            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%")
+                          .replace("_", "\\_") + "%")
+        joined = ("FROM group_messages_v1 m JOIN group_messages_fts "
+                  "ON group_messages_fts.rowid = m.rowid" if self.fts_enabled
+                  else "FROM group_messages_v1 m")
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.id,m.sort_seq,m.shard,m.local_id,m.sender_id,m.sender_name,m.kind,"
+                "m.type,m.text,m.time,m.reply_to " + joined +
+                " WHERE " + " AND ".join(filters) + " ORDER BY m.sort_seq DESC LIMIT ?",
+                params).fetchall()
+        return [{"id": row[0], "_sort": [row[1], row[2], row[3]], "senderId": row[4],
+                 "senderName": row[5], "kind": row[6], "type": row[7], "text": row[8],
+                 "time": row[9], **({"replyToUser": row[10]} if row[10] else {})} for row in rows]
+
+    def group_member_aggregates(self, account, session, bounds=None, limit=500):
+        """SQL-side per-member preprocessing: counts, kinds, first/last, hour histogram."""
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        # Local analysis time is fixed UTC+8 (see history_browser.date_bounds).
+        hours = ",".join(f"SUM(CAST(m.time/3600000+8 AS INTEGER)%24={hour})"
+                         for hour in range(24))
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.sender_id,m.sender_name,COUNT(*),MIN(m.time),MAX(m.time),"
+                f"SUM(m.kind='text'),SUM(m.kind='image'),{hours} "
+                "FROM group_messages_v1 m WHERE " + " AND ".join(filters) +
+                " GROUP BY m.sender_id ORDER BY COUNT(*) DESC LIMIT ?", params).fetchall()
+        return [{"senderId": row[0], "senderName": row[1], "count": row[2], "first": row[3],
+                 "last": row[4], "kinds": {"text": row[5], "image": row[6], "other": row[2] - row[5] - row[6]},
+                 "hours": list(row[7:])} for row in rows]
+
+    def group_reply_pairs(self, account, session, bounds=None, limit=200):
+        """Reply-relationship counts, the durable part of the interaction graph."""
+        filters, params = ["m.account=?", "m.session=?", "m.reply_to IS NOT NULL"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT r.sender_id,m.sender_id,COUNT(*) FROM group_messages_v1 m "
+                "JOIN group_messages_v1 r ON r.account=m.account AND r.session=m.session "
+                "AND r.id=m.reply_to WHERE " + " AND ".join(filters) +
+                " GROUP BY r.sender_id,m.sender_id ORDER BY COUNT(*) DESC LIMIT ?", params).fetchall()
+        return [{"repliedTo": row[0], "replier": row[1], "count": row[2]} for row in rows]
 
     def group_plus_save(self, identity, result):
         payload = self.cipher.dumps(result)

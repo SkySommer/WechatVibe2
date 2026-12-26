@@ -113,6 +113,48 @@ class GroupSharedLayerTests(unittest.TestCase):
         second = self.activate(model="other-model", key="k2")["sourceId"]
         self.assertEqual(self.open(second, bounds)["ai"], {})
 
+    def test_search_aggregates_and_reply_pairs(self):
+        source_id = self.activate()["sourceId"]
+        store = self.backend._scoped_identity()[2]
+        account, session = self.source.account, "g@chatroom"
+        base = 1700000000000
+        rows = [
+            {"id": "m1", "_sort": [10, "s", 1], "senderId": "a", "senderName": "甲", "kind": "text",
+             "type": "文本", "text": "今晚一起去聚餐吗", "time": base},
+            {"id": "m2", "_sort": [11, "s", 2], "senderId": "b", "senderName": "乙", "kind": "text",
+             "type": "文本", "text": "好呀 聚餐走起", "time": base + 60000, "replyToUser": "m1"},
+            {"id": "m3", "_sort": [12, "s", 3], "senderId": "a", "senderName": "甲", "kind": "image",
+             "type": "图片", "text": "[图片]", "time": base + 120000},
+            {"id": "m4", "_sort": [13, "s", 4], "senderId": "b", "senderName": "乙", "kind": "text",
+             "type": "文本", "text": "see you", "time": base + 180000, "replyToUser": "m3"},
+        ]
+        with store.connect() as conn:
+            store.group_messages_put(account, session, rows, conn=conn)
+        # Two-character Chinese phrases match through the per-character index.
+        hits = store.group_messages_search(account, session, "聚餐")
+        self.assertEqual([m["id"] for m in hits], ["m2", "m1"])
+        self.assertEqual([m["id"] for m in store.group_messages_search(account, session, "聚餐", sender="b")], ["m2"])
+        self.assertEqual([m["id"] for m in store.group_messages_search(account, session, "see")], ["m4"])
+        self.assertEqual([m["id"] for m in store.group_messages_search(account, session, "聚餐", limit=1)], ["m2"])
+        self.assertEqual([m["id"] for m in store.group_messages_search(
+            account, session, "聚餐", bounds=[base, base + 60000])], ["m2", "m1"])
+        with self.assertRaises(ValueError):
+            store.group_messages_search(account, session, "  ")
+        aggregates = store.group_member_aggregates(account, session)
+        by_sender = {item["senderId"]: item for item in aggregates}
+        self.assertEqual({item["senderId"] for item in aggregates}, {"a", "b"})
+        self.assertEqual(by_sender["a"]["count"], 2)
+        self.assertEqual(by_sender["a"]["kinds"], {"text": 1, "image": 1, "other": 0})
+        self.assertEqual(by_sender["b"]["kinds"], {"text": 2, "image": 0, "other": 0})
+        hour = int(base / 3600000 + 8) % 24
+        self.assertEqual(by_sender["a"]["hours"][hour], 2)
+        self.assertEqual(by_sender["a"]["first"], base)
+        self.assertEqual(by_sender["b"]["last"], base + 180000)
+        pairs = store.group_reply_pairs(account, session)
+        self.assertEqual(pairs, [{"repliedTo": "a", "replier": "b", "count": 2}])
+        self.assertEqual(store.group_reply_pairs(account, session, bounds=[base, base + 60000]),
+                         [{"repliedTo": "a", "replier": "b", "count": 1}])
+
     def test_legacy_stats_fallback(self):
         from group_snapshots import Snapshots
         source_id = self.activate()["sourceId"]
