@@ -88,3 +88,28 @@
 第五轮 [51444903029](https://github.com/SkySommer/WechatVibe2/actions/runs/51444903029) 在 Windows Server 2022 x64 成功。构建提交 3d74cdf0ce9f31d8308f4a8e97302111d7123933。npm test 通过（Node 829 项、12 组脚本、Python 套件含原有 2 项条件跳过），本地 Laya CPU 推理、Chromium 合成 UI 测试通过。Linux 单独运行 test_real_backend.py 的 3 项账号状态问题未在 Windows 重现。
 
 已验证 WechatVibe.exe、8,251 个暂存清单文件、双版本 ZIP 和 SHA256，四项 Artifact 已上传，保留 30 天。未在实际 Windows 10/11 桌面启动客户端，未发布 Release。见 [PR #2](https://github.com/SkySommer/WechatVibe2/pull/2)。
+
+## Claude 迭代（2026-12-27，claude/plus-shared-data-layer，三层架构阶段 1）
+
+依据 `.local/audit/WechatVibe-群聊分析架构审计报告.md` 与《架构升级计划》，实施「统一数据层与跨模型共享」阶段：群聊四页的标准化消息页、基础统计与读取断点不再按模型来源隔离，切换 API 模型后复用已有读取与统计，只重跑目标模型尚未完成的语义任务。
+
+### 内容
+
+- 共享检查点命名空间（`bridge/group_snapshots.py`）：`stats`/`pending`/窗口指针改存 `shared:plus` 身份下（常量 `SHARED_GROUP_SOURCE` 位于 `bridge/backend_contracts.py`）；四页 AI 结果（network/roles/topics/fun/comments）仍按 `源ID:plus` 隔离，键路径与旧摘要基数不变，旧缓存继续可读。
+- 统一标准化消息层（`bridge/result_store.py`）：新增 `group_messages_v1`（按稳定消息 id 去重，含 content_hash，只收模型无关字段，情绪/意图标签永不入库）与 `group_message_inventory_v1`（覆盖水位）；`pending` 保存改为行入表 + 状态检查点，`resume`/`open` 从表按时间窗重建页（新块在前、块内按时间正序，兼容 worker 既有消费顺序）。
+- 标签与共享数据解耦：`chatui/plus/resume.js` 的 collect 不再逐页读取标签；新增 `attachLabels`（每 200 条一批）在生成阶段按当前来源统一附加情绪/意图；`chatui/plus/index.js` 传给 worker 的 roster 剥离成员画像，保证共享统计不含任何来源数据。
+- 旧缓存兼容：共享层未命中时回退读取旧的按源检查点（只读不写回）；`pending` 显式重置写入墓碑，避免回退 resurrect 旧页。
+- 清理语义：`clear_analysis_cache`（按来源清除）天然不触碰 `shared:plus`；`clear_scope`（按会话清除）现在连同共享检查点一并清除（`bridge/result_store.py`）。消息表属聊天数据副本，两种清除均保留。
+
+### 验证（Windows 11 x64 本机）
+
+- 新增 `bridge/test_group_shared_layer.py` 6 项：跨源统计复用、pending 行入表/去重/剥离标签/时间窗重建、重置墓碑、按源清除保留共享层、AI 结果按源隔离、旧格式统计回退。
+- Python 全量 952 项：950 通过；2 项失败（`test_backend_layers` 层边界扫描 `backend_service` 含 `connect`、`test_analysis_scope_reset` 串行化计时）经干净 main 基线（worktree 8ef200d）复跑确认为主干既有问题，与本轮无关。
+- Node 全量（设 `WECHATVIBE_PYTHON` 指向 venv）838 项全部通过；`tests/plus-resume.test.cjs` 按新契约更新（collect 零标签读取、attachLabels 全上下文附加）。
+- `npm run typecheck` 通过。
+
+### 遗留
+
+- 旧检查点若含历史标签数据（升级前写入），在共享统计回退读取时原样呈现，重新分析一次即被无标签版本覆盖。
+- 2 项主干既有测试失败未在本轮处理；`group_snapshots` 模块直连 SQL 的模式系沿袭既有代码，后续可下沉仓储层。
+- 本阶段为三层架构第 1 步；后续阶段（第一层预处理服务化、第二层轻量批量、第三层 Agent、增量与缓存、UI 与构建）另行迭代。

@@ -17,7 +17,8 @@ from pathlib import Path
 from contextlib import closing, contextmanager
 
 from backend_contracts import (
-    FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, empty_api_portrait, valid_api_portrait,
+    FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
+    empty_api_portrait, valid_api_portrait,
 )
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
@@ -124,6 +125,18 @@ class ResultStore:
                          "PRIMARY KEY(account,source_id))")
             conn.execute("CREATE TABLE IF NOT EXISTS group_plus_v1 (account TEXT, session TEXT, "
                          "source_id TEXT, digest TEXT, payload TEXT, PRIMARY KEY(account,session,source_id,digest))")
+            # Shared standardized message layer for the group views. Rows are model-independent
+            # (no per-source labels); dedup keys on the stable message id.
+            conn.execute("CREATE TABLE IF NOT EXISTS group_messages_v1 (account TEXT NOT NULL, session TEXT NOT NULL, "
+                         "id TEXT NOT NULL, sort_seq INTEGER NOT NULL, shard TEXT NOT NULL, local_id INTEGER NOT NULL, "
+                         "sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, "
+                         "type TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, reply_to TEXT, "
+                         "content_hash TEXT NOT NULL, PRIMARY KEY(account,session,id))")
+            conn.execute("CREATE INDEX IF NOT EXISTS group_messages_order_v1 ON group_messages_v1 "
+                         "(account,session,sort_seq DESC,shard DESC,local_id DESC)")
+            conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, highwater TEXT, count INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+                         "PRIMARY KEY(account,session))")
             conn.execute("CREATE TABLE IF NOT EXISTS api_guidance_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, subject TEXT NOT NULL, "
                          "revision TEXT NOT NULL, scenario TEXT NOT NULL, analyze_self INTEGER NOT NULL, "
@@ -831,6 +844,79 @@ class ResultStore:
                                "AND source_id=? AND digest=?", identity).fetchone()
         return self.cipher.loads(row[0]) if row else None
 
+    _GROUP_MESSAGE_FIELDS = ("id", "_sort", "senderId", "senderName", "kind", "type",
+                             "text", "time", "replyToUser")
+
+    def group_messages_put(self, account, session, rows, *, conn=None):
+        """Insert standardized rows into the shared message layer.
+
+        Only model-independent fields are accepted; per-source labels never enter
+        this table. Dedup keys on the stable message id.
+        """
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_messages_put(account, session, rows, conn=owned)
+        inserted = 0
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                continue
+            sort = row.get("_sort") if isinstance(row.get("_sort"), list) else []
+            text = str(row.get("text") or "")
+            fingerprint = [text, str(row.get("type") or ""), str(row.get("senderId") or ""),
+                           int(row.get("time") or 0), str(row.get("replyToUser") or "")]
+            digest = hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO group_messages_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (account, session, row["id"], int(sort[0] if len(sort) > 0 and sort[0] else 0),
+                 str(sort[1]) if len(sort) > 1 else "", int(sort[2]) if len(sort) > 2 and sort[2] else 0,
+                 str(row.get("senderId") or ""), str(row.get("senderName") or ""),
+                 str(row.get("kind") or "other"), str(row.get("type") or ""), text,
+                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest))
+            inserted += cursor.rowcount
+        return inserted
+
+    def group_messages_window(self, account, session, bounds, page_size=200):
+        """Reconstruct collected pages in the legacy shape: newest chunk first,
+        rows chronological inside each chunk."""
+        rows = []
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to "
+                "FROM group_messages_v1 WHERE account=? AND session=? AND time>=? AND time<=? "
+                "ORDER BY sort_seq,shard,local_id",
+                (account, session, int(bounds[0]), int(bounds[1]))).fetchall()
+        messages = []
+        for row in rows:
+            message = {"id": row[0], "_sort": [row[1], row[2], row[3]],
+                       "senderId": row[4], "senderName": row[5], "kind": row[6],
+                       "type": row[7], "text": row[8], "time": row[9]}
+            if row[10]:
+                message["replyToUser"] = row[10]
+            messages.append(message)
+        chunks = [messages[start:start + page_size] for start in range(0, len(messages), page_size)]
+        return chunks[::-1]
+
+    def group_messages_count(self, account, session, *, conn=None):
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_messages_count(account, session, conn=owned)
+        return conn.execute("SELECT COUNT(*) FROM group_messages_v1 WHERE account=? AND session=?",
+                            (account, session)).fetchone()[0]
+
+    def group_message_inventory_save(self, account, session, highwater, *, conn=None):
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_message_inventory_save(account, session, highwater, conn=owned)
+        count = self.group_messages_count(account, session, conn=conn)
+        conn.execute("INSERT OR REPLACE INTO group_message_inventory_v1 VALUES (?,?,?,?,?)",
+                     (account, session, highwater, count, int(time.time() * 1000)))
+
+    def group_message_inventory_get(self, account, session):
+        with self.connect() as conn:
+            row = conn.execute("SELECT highwater,count,updated_at FROM group_message_inventory_v1 "
+                               "WHERE account=? AND session=?", (account, session)).fetchone()
+        return {"highwater": row[0], "count": row[1], "updatedAt": row[2]} if row else None
+
     def group_plus_save(self, identity, result):
         payload = self.cipher.dumps(result)
         with self.connect() as conn:
@@ -886,6 +972,9 @@ class ResultStore:
             if source_id == LOCAL_SOURCE_ID:
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, source_id + ":plus"))
+                # The shared group-view checkpoints belong to the session scope.
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, SHARED_GROUP_SOURCE + ":plus"))
                 message_tables = ("results_v2", "analysis_skips", "fine_results_v1", "fine_skips_v1",
                                   "profile_tokens_v1", "profile_tokens_ready_v1") if subject is None else ()
                 for table in message_tables:
@@ -916,6 +1005,8 @@ class ResultStore:
                         "DELETE FROM api_insights_v1 WHERE account=? AND session=? AND " + source_query, args).rowcount
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, source_id.split(":")[0] + ":plus"))
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, SHARED_GROUP_SOURCE + ":plus"))
                 query = "DELETE FROM api_portrait_v1 WHERE account=? AND session=? AND " + source_query
                 if subject is not None:
                     query += " AND subject=?"

@@ -3,7 +3,7 @@ import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
 
-import {collect,compatible,requireRunning} from "./resume.js";
+import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
 const tabs = {network,roles,topics,fun};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
@@ -154,7 +154,9 @@ export function openPlus(host) {
           worker.onerror = reject;
           signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
           for (const page of pages) worker.postMessage({page});
-          worker.postMessage({roster:host.roster,previous});
+          // Member portraits are per-model data; the shared stats checkpoint must
+          // not embed them, so the worker only receives identity fields.
+          worker.postMessage({roster:host.roster.map(({id,name,avatar})=>({id,name,avatar})),previous});
         });
         requireRunning(host,signal);
         result.token ||= crypto.randomUUID();
@@ -176,6 +178,7 @@ export function openPlus(host) {
     run(async signal=>{
       const job = tab === "fun" ? style.value : tab;
       await begin(signal);
+      await attachLabels(ctx, cache, progress, signal);
       async function checkpoint(value,partial=true) {
         const record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
         await cache({action:"save",feature:tab,style:style.value,value:record});

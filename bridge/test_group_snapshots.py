@@ -69,22 +69,27 @@ class SnapshotTests(unittest.TestCase):
         for change in (dict(account="other"), dict(sourceId="other"), dict(user="friend"), dict(bounds=[3, 2])):
             with self.assertRaises(ValueError):
                 self.request(**change)
+        # Stats are model-independent checkpoints: analyzer revisions and model
+        # switches reuse them instead of recomputing.
         self.analyzer.analysis_version.return_value = "changed"
-        self.assertIsNone(self.request()["stats"])
+        self.assertEqual(self.request()["stats"]["token"], "local")
         self.params["sourceId"] = self.activate()["sourceId"]
-        self.assertIsNone(self.request()["stats"])
+        self.assertEqual(self.request()["stats"]["token"], "local")
         self.save("stats", {"token": "remote"})
         self.save("roles", {"cards": []})
         self.save("network", {"summary": "ok"})
         result = self.request(versions={**self.params["versions"], "roles": "test2"})
         self.assertEqual(set(result["ai"]), {"network"})
+        self.assertEqual(result["stats"]["token"], "remote")
         store = self.backend._scoped_identity()[2]
         store.clear_analysis_cache(self.account, self.params["sourceId"])
-        self.assertIsNone(self.request()["stats"])
+        # Per-source cache clears never remove the shared stats layer.
+        self.assertEqual(self.request()["stats"]["token"], "remote")
         self.backend.model_source_activate({"mode": "local"})
         self.analyzer.analysis_version.return_value = "local-test"
         self.params["sourceId"] = LOCAL_SOURCE_ID
-        self.assertEqual(self.request()["stats"]["token"], "local")
+        self.assertEqual(self.request()["stats"]["token"], "remote")
+        # A scope clear retires the session's shared checkpoints too.
         store.clear_scope(self.account, self.user, LOCAL_SOURCE_ID)
         self.assertIsNone(self.request()["stats"])
 
@@ -92,11 +97,18 @@ class SnapshotTests(unittest.TestCase):
         self.save("stats", {"token": "old"})
         self.save("topics", {"partial": True})
         self.params["bounds"] = [10, 30]
-        self.save("pending", dict(pages=[[1]], first=True, base="old:1", before="a"))
+        self.save("pending", dict(pages=[[{"id": "p1", "_sort": [11, "s", 1], "time": 11,
+                                           "senderId": "a", "senderName": "甲", "kind": "text",
+                                           "type": "文本", "text": "一"}]],
+                                   first=True, base="old:1", before="a"))
         for _ in range(2):
-            self.save("pending", dict(pages=[[2]], before="b", done=True, matched=True))
+            self.save("pending", dict(pages=[[{"id": "p2", "_sort": [12, "s", 2], "time": 12,
+                                               "senderId": "b", "senderName": "乙", "kind": "text",
+                                               "type": "文本", "text": "二"}]],
+                                      before="b", done=True, matched=True))
         result = self.request(latest=True)
-        self.assertEqual(result["pending"]["pages"], [[1], [2]])
+        self.assertEqual([[m["id"] for m in page] for page in result["pending"]["pages"]],
+                         [["p1", "p2"]])
         self.assertEqual(result["pending"]["before"], "b")
         self.assertTrue(result["pending"]["matched"])
         self.assertEqual(result["stats"]["token"], "old")

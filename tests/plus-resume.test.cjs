@@ -30,22 +30,25 @@ test("中断后仅拉取未存页，页顺序和断点不变",async()=>{
 
 test("尾页无新消息时不追溯旧页或重查标签，追加统计与全量相同",async()=>{
   const {prepare}=await worker
+  const {attachLabels:attach}=await resume
   const stats={...prepare(rows.slice(0,50),[]),token:"token"}
   const unchanged=await read({model:"模拟",page:async()=>({messages:rows.slice(40,50),hasMoreBefore:true})},
     {stats},()=>assert.fail())
   assert.equal(unchanged.count,0)
   assert.equal(unchanged.previous,stats)
   const {pages,previous}=await read({model:"模拟",page:async()=>({messages:rows.slice(40),hasMoreBefore:true})},
-    {stats},async body=>{
-      if (body.action==="labels") {
-        assert.deepEqual(body.ids,rows.slice(50).map(m=>m.id))
-        return {labels:{"50":{intent:[{label:"邀请"}]}}}
-      }
-    })
+    {stats},async body=>assert.notEqual(body.action,"labels"))
+  assert.deepEqual(pages.flat().map(m=>m.id),rows.slice(50).map(m=>m.id))
   const increment=prepare(pages.flat(),[],previous)
-  assert.equal(increment.messages[50].intent,"邀请")
   assert.deepEqual(increment.network,prepare(rows,[]).network)
   assert.equal(stats.messages.length,50)
+  // Labels are per-model data: generation attaches them for the whole context,
+  // never the shared pages.
+  await attach(increment,async body=>{
+    assert.deepEqual(body.ids,rows.map(m=>m.id))
+    return {labels:{"50":{intent:[{label:"邀请"}]}}}
+  },()=>{},new AbortController().signal)
+  assert.equal(increment.messages[50].intent,"邀请")
   const changed=await read({page:async()=>({messages:[{...rows[49],text:"改动"}]})},{stats})
   assert.equal(changed.previous,null)
 })
