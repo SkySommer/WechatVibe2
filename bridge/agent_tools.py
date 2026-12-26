@@ -85,5 +85,26 @@ class AgentQueries:
                                 "keywords": (profile.get("keywords") or [])[:8],
                                 "traits": profile.get("traits"),
                                 "summary": (profile.get("summary") or "")[:160]}
+            summaries = self._saved_summaries()
+            if summaries:
+                capped["_memberSummaries"] = {"sourceId": summaries[0], "items": summaries[1]}
             return self._budget(capped)
         return {"error": "unknown tool"}
+
+    def _saved_summaries(self):
+        """The most recent saved member stage summaries (any source namespace)."""
+        with self.store.connect() as conn:
+            row = conn.execute(
+                "SELECT source_id,payload FROM group_plus_v1 WHERE account=? AND session=? "
+                "AND digest LIKE ? ORDER BY rowid DESC LIMIT 1",
+                (self.account, self.user, "%/member_summaries/%")).fetchone()
+        if row is None:
+            return None
+        try:
+            saved = self.store.cipher.loads(row[1])
+        except Exception:
+            return None
+        items = [{"memberId": item.get("id"), "summary": item.get("content"),
+                  "evidence": item.get("evidence", [])}
+                 for item in saved.get("summaries", []) if isinstance(item, dict)]
+        return row[0], items

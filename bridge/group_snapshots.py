@@ -13,14 +13,14 @@ from group_plus import SYSTEM, LIGHT_KEYS
 
 # Feature results whose batches may run on the light model; their checkpoints
 # follow the source that actually executed them.
-LIGHT_FEATURE_KEYS = {"topics": "topics-v1"}
+LIGHT_FEATURE_KEYS = {"topics": "topics-v1", "member_summaries": "member_summaries"}
 from message_contracts import FINE_LABEL_SCHEMA, api_insight_scope
 from payload_crypto import PayloadUnreadable
 from portrait_contracts import api_portrait_scope
 from profile_signals import keywords_from_counts, summary_from_aggregate
 from profile_state import traits_from_state
 
-FEATURES = ("network", "roles", "topics", "fun")
+FEATURES = ("network", "roles", "topics", "fun", "member_summaries")
 STYLES = ("幽默锐评版", "客观分析版", "温情回忆版")
 
 

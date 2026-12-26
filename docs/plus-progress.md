@@ -149,3 +149,9 @@
 
 - 话题热点复用升级为任意重叠范围：prior 标签按消息 id 全量对账（不再限于首/尾连续段），批内过滤已标注消息，洞状历史（多段旧窗口并存）同样只分析未标注部分；prior 话题名不进入新批次上下文（`chatui/plus/topics.js` + 洞状覆盖回归测试）。
 - 用量前端可见：设置 → 分析缓存卡片新增「四页 N · 入X/出Y」计数（`result_store.analysis_cache_sources` 新增 plusCount/usage 字段）；四页弹窗元信息行悬停显示分功能用量明细。
+
+### 阶段 6 追加（同分支，成员阶段性摘要）
+
+- 新增 `chatui/plus/summaries.js`：按成员×窗口生成结构化阶段摘要（内容 ≤160 字 + 证据样本消息 id），成员键未变化即复用缓存，5 人/批逐批检查点；走 `key=member_summaries`、纳入轻量模型路由（`group_plus.LIGHT_KEYS`、`group_snapshots.LIGHT_FEATURE_KEYS`/`FEATURES`）。
+- 四页弹窗新增「成员摘要」按钮：生成后在结果区渲染成员摘要列表（可关闭）；成员摘要供 Agent `member_profiles` 工具读取（`agent_tools` 返回最近保存的摘要及证据）。
+- 测试：新增 `tests/plus-summaries.test.cjs`（增量跳过/分批/证据映射/排除规则/格式校验）与 `test_group_agent` 摘要读取断言；`test_group_snapshots` 改为显式排除 fun（FEATURES 追加成员摘要后原 `[:-1]` 切片假设失效）。Node 全量 842 项、Python 全量 960 项中 958 过（仅剩主干既有 2 项），Playwright 全场景通过。

@@ -9,7 +9,7 @@ SYSTEM = ("你只分析群聊互动，用简体中文返回一个 JSON 对象。
 
 # High-volume keys may run on the configured light model; their checkpoints and
 # cache identity follow the source that actually executed them.
-LIGHT_KEYS = ("topics-v1",)
+LIGHT_KEYS = ("topics-v1", "member_summaries")
 
 
 def parse_model_json(raw):

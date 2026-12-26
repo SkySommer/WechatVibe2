@@ -46,7 +46,7 @@ class SnapshotTests(unittest.TestCase):
                                 return_value=(account, workdir, ResultStore(path, cipher=cipher(key))))
         with connection():
             self.save("stats", {"messages": ["synthetic text"]})
-            for name in FEATURES[:-1]:
+            for name in [item for item in FEATURES if item != "fun"]:
                 self.save(name, {"result": name})
             for style in STYLES:
                 self.save("fun", {"result": style}, style=style)
@@ -54,7 +54,7 @@ class SnapshotTests(unittest.TestCase):
             snapshot = self.request(latest=True, bounds=[20, 30])
             self.assertEqual(snapshot["lastBounds"], [10, 20])
             self.assertEqual(snapshot["stats"]["messages"], ["synthetic text"])
-            self.assertEqual(set(snapshot["ai"]), set(FEATURES[:-1] + STYLES))
+            self.assertEqual(set(snapshot["ai"]), {name for name in FEATURES if name != "fun"} | set(STYLES))
         with ResultStore(path).connect() as db:
             for payload, in db.execute("SELECT payload FROM group_plus_v1"):
                 self.assertTrue(payload.startswith(ENVELOPE))

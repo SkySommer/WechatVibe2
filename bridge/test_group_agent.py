@@ -49,6 +49,15 @@ class GroupAgentTests(unittest.TestCase):
         self.assertEqual(queries.run("search_messages", {}),
                          {"error": "search query required"})
         self.assertEqual(queries.run("member_profiles", {}), {})
+        # Saved member stage summaries surface through the same tool.
+        store.group_plus_save((account, session, "src:plus",
+                               "view/x/member_summaries/d"),
+                              {"summaries": [{"id": "a", "content": "组织桌游",
+                                              "evidence": ["m1"]}]})
+        profiles = queries.run("member_profiles", {})
+        self.assertEqual(profiles["_memberSummaries"]["sourceId"], "src:plus")
+        self.assertEqual(profiles["_memberSummaries"]["items"],
+                         [{"memberId": "a", "summary": "组织桌游", "evidence": ["m1"]}])
         # The run budget bounds total returned characters.
         queries.remaining = 5
         with self.assertRaises(BudgetExhausted):
