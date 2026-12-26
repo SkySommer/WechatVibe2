@@ -251,6 +251,9 @@ class ModelSourceStore:
         assistant_id = raw.get("assistantProfileId")
         saved["assistantProfileId"] = (assistant_id if _is_hex32(assistant_id) and
                                        any(item["id"] == assistant_id for item in profiles) else None)
+        light_id = raw.get("lightProfileId")
+        saved["lightProfileId"] = (light_id if _is_hex32(light_id) and
+                                   any(item["id"] == light_id for item in profiles) else None)
         return saved
 
     def _decrypted_key(self, encrypted):
@@ -314,6 +317,7 @@ class ModelSourceStore:
                          "hasKey": bool(active["encryptedKey"])} if active else None),
                 "profiles": [self._public_profile(item) for item in profiles],
                 "assistantProfileId": saved["assistantProfileId"] if saved else None,
+                "lightProfileId": saved["lightProfileId"] if saved else None,
                 "label": active["name"] if mode == "api" and active else LOCAL_SOURCE_LABEL,
                 "sourceId": source_id, "status": status}
 
@@ -416,17 +420,24 @@ class ModelSourceStore:
         return profiles, profile_id, source_ids
 
     def _write_document(self, profiles, source_id, selected_mode, source_ids,
-                        assistant_profile_id=_MISSING):
-        if assistant_profile_id is _MISSING:
+                        assistant_profile_id=_MISSING, light_profile_id=_MISSING):
+        if assistant_profile_id is _MISSING or light_profile_id is _MISSING:
             previous = self._read_json(self.path)
-            assistant_profile_id = (previous.get("assistantProfileId")
-                                    if isinstance(previous, dict) else None)
+            if not isinstance(previous, dict):
+                previous = {}
+            if assistant_profile_id is _MISSING:
+                assistant_profile_id = previous.get("assistantProfileId")
+            if light_profile_id is _MISSING:
+                light_profile_id = previous.get("lightProfileId")
         document = {"version": SCHEMA_VERSION, "sourceId": source_id,
                     "selectedMode": selected_mode, "profiles": profiles,
                     "sourceIds": source_ids}
         if (_is_hex32(assistant_profile_id) and
                 any(item["id"] == assistant_profile_id for item in profiles)):
             document["assistantProfileId"] = assistant_profile_id
+        if (_is_hex32(light_profile_id) and
+                any(item["id"] == light_profile_id for item in profiles)):
+            document["lightProfileId"] = light_profile_id
         self._write(document)
 
     def save_api(self, protocol, base_url, model, key, source_id=None, context_tokens=None):
@@ -522,6 +533,33 @@ class ModelSourceStore:
             fingerprint = _source_fingerprint(profile["protocol"], profile["baseUrl"], profile["model"])
             return {**selected, "api": profile, "profileId": profile["id"], "selectedMode": "api",
                     "sourceId": self._source_ids(selected).get(fingerprint, profile["id"])}
+
+    def set_light_profile(self, profile_id):
+        """Pin the low-cost model that runs high-volume group batches; None reverts."""
+        with self.lock:
+            if profile_id is not None and not _is_hex32(profile_id):
+                raise ValueError("invalid profileId")
+            saved = self._read()
+            if profile_id is not None and (not saved or not any(
+                    item["id"] == profile_id for item in saved["profiles"])):
+                raise ValueError("invalid profileId")
+            if saved:
+                self._write_document(saved["profiles"], saved["sourceId"], saved["selectedMode"],
+                                     self._source_ids(saved), light_profile_id=profile_id)
+
+    def light_selection(self):
+        """The light profile's (cache identity, api) when configured, else None."""
+        with self.lock:
+            saved = self._read()
+            if not saved:
+                return None
+            light_id = saved.get("lightProfileId")
+            profile = next((item for item in saved["profiles"] if item["id"] == light_id), None)
+            if profile is None:
+                return None
+            fingerprint = _source_fingerprint(profile["protocol"], profile["baseUrl"], profile["model"])
+            return {"sourceId": self._source_ids(saved).get(fingerprint, profile["id"]),
+                    "api": profile}
 
     def save_local(self):
         """Remember local selection while retaining every encrypted API profile."""

@@ -1,5 +1,8 @@
 // Page order is newest to oldest. Within a page records are chronological.
-const single = value => typeof value === "string" ? value : value?.[0]?.label;
+// Per-source labels (emotion/intent) are attached at generation time and never
+// enter the shared page checkpoints.
+export const single = value => typeof value === "string" ? value : value?.[0]?.label;
+
 export function compatible(record, stats) {
   return !!record && record.token === stats.token && record.size <= stats.messages.length &&
     record.last === stats.messages[record.size-1]?.id;
@@ -8,6 +11,26 @@ export function compatible(record, stats) {
 export function requireRunning(host,signal) {
   signal.throwIfAborted();
   if (host.requested && !host.requested()) throw new DOMException("已停止","AbortError");
+}
+
+// Shared checkpoints stay label-free; the current model's labels attach here,
+// just before batches are built, so switching models re-reads only labels.
+export async function attachLabels(ctx, cache, progress, signal) {
+  if (ctx.labeled) return;
+  const ids = [...new Set(ctx.messages.map(m=>m.id))];
+  const found = {};
+  for (let i=0;i<ids.length;i+=200) {
+    signal.throwIfAborted();
+    progress?.("正在分析 · 读取消息标签 "+Math.min(i+200,ids.length)+" / "+ids.length);
+    const part = await cache({action:"labels",ids:ids.slice(i,i+200)},signal);
+    Object.assign(found, part?.labels || {});
+  }
+  for (const m of ctx.messages) {
+    const info = found[m.id];
+    m.emotion = single(info?.emotion);
+    m.intent = single(info?.intent) || single(info?.intentBroad);
+  }
+  ctx.labeled = true;
 }
 
 export async function collect(host, saved, bounds, cache, progress, signal) {
@@ -36,14 +59,6 @@ export async function collect(host, saved, bounds, cache, progress, signal) {
           (prior.reply || "")===(m.replyToUser || "") && prior.type===m.type;
       });
       if (matched) rows = rows.slice(index+1);
-    }
-    if (rows.length) {
-      const source = host.model ? (await cache({action:"labels",ids:rows.map(m=>String(m.id))},signal)).labels : page.results;
-      for (const row of rows) {
-        const info = source?.[row.id];
-        row.emotion = single(info?.emotion);
-        row.intent = single(info?.intent) || single(info?.intentBroad);
-      }
     }
     const done = matched || !page.hasMoreBefore || page.messages.some(m=>m.time && m.time<min);
     if (!done && (!page.nextCursor || before===page.nextCursor)) throw Error("历史游标未前进");

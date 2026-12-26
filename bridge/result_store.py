@@ -17,7 +17,8 @@ from pathlib import Path
 from contextlib import closing, contextmanager
 
 from backend_contracts import (
-    FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, empty_api_portrait, valid_api_portrait,
+    FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
+    empty_api_portrait, valid_api_portrait,
 )
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
@@ -68,6 +69,7 @@ class ResultStore:
         self.cipher = (_BackedPayloadCipher(self, cipher) if isinstance(cipher, PayloadCipher)
                        else cipher if cipher is not None else json)
         self.profile_lock = threading.RLock()
+        self.fts_enabled = False
         with self.connect() as conn:
             # Serialize first-time schema creation and nullable-column migration.
             conn.execute("BEGIN IMMEDIATE")
@@ -124,6 +126,39 @@ class ResultStore:
                          "PRIMARY KEY(account,source_id))")
             conn.execute("CREATE TABLE IF NOT EXISTS group_plus_v1 (account TEXT, session TEXT, "
                          "source_id TEXT, digest TEXT, payload TEXT, PRIMARY KEY(account,session,source_id,digest))")
+            # Shared standardized message layer for the group views. Rows are model-independent
+            # (no per-source labels); dedup keys on the stable message id.
+            conn.execute("CREATE TABLE IF NOT EXISTS group_messages_v1 (account TEXT NOT NULL, session TEXT NOT NULL, "
+                         "id TEXT NOT NULL, sort_seq INTEGER NOT NULL, shard TEXT NOT NULL, local_id INTEGER NOT NULL, "
+                         "sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, "
+                         "type TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, reply_to TEXT, "
+                         "content_hash TEXT NOT NULL, PRIMARY KEY(account,session,id))")
+            conn.execute("CREATE INDEX IF NOT EXISTS group_messages_order_v1 ON group_messages_v1 "
+                         "(account,session,sort_seq DESC,shard DESC,local_id DESC)")
+            conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, highwater TEXT, count INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+                         "PRIMARY KEY(account,session))")
+            # Token accounting per executed batch; cache hits never touch this table.
+            conn.execute("CREATE TABLE IF NOT EXISTS group_usage_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, source_id TEXT NOT NULL, feature TEXT NOT NULL, "
+                         "calls INTEGER NOT NULL, input_tokens INTEGER NOT NULL, "
+                         "output_tokens INTEGER NOT NULL, PRIMARY KEY(account,session,source_id,feature))")
+            # Full-text retrieval for the analysis queries (agent stage). Chinese has no
+            # word boundaries, so rows index one token per character and searches run as
+            # quoted phrases; partial Latin substrings are not matched.
+            table_present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "group_messages_fts" in table_present:
+                self.fts_enabled = True
+            else:
+                try:
+                    conn.execute("CREATE VIRTUAL TABLE group_messages_fts USING fts5(body)")
+                    self.fts_enabled = True
+                    if "group_messages_v1" in table_present:
+                        backfill = conn.execute("SELECT rowid,text FROM group_messages_v1").fetchall()
+                        conn.executemany("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
+                                         [(rowid, " ".join(text)) for rowid, text in backfill])
+                except sqlite3.OperationalError:
+                    self.fts_enabled = False
             conn.execute("CREATE TABLE IF NOT EXISTS api_guidance_v1 (account TEXT NOT NULL, "
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, subject TEXT NOT NULL, "
                          "revision TEXT NOT NULL, scenario TEXT NOT NULL, analyze_self INTEGER NOT NULL, "
@@ -793,6 +828,9 @@ class ResultStore:
                                            (account,) * len(portrait_parts)).fetchone()[0]
             sources = [{"sourceId": LOCAL_SOURCE_ID, "kind": "local", "label": "本地 Laya",
                         "messageCount": local_messages, "portraitCount": local_portraits,
+                        "plusCount": conn.execute("SELECT COUNT(*) FROM group_plus_v1 "
+                                                  "WHERE account=? AND source_id=?",
+                                                  (account, LOCAL_SOURCE_ID + ":plus")).fetchone()[0],
                         "suspended": conn.execute("SELECT 1 FROM analysis_cache_suspended_v1 "
                                                   "WHERE account=? AND source_id=?",
                                                   (account, LOCAL_SOURCE_ID)).fetchone() is not None}]
@@ -818,10 +856,18 @@ class ResultStore:
                 suspended = conn.execute("SELECT 1 FROM analysis_cache_suspended_v1 "
                                          "WHERE account=? AND source_id=?",
                                          (account, source_id)).fetchone() is not None
+                plus = conn.execute("SELECT COUNT(*) FROM group_plus_v1 WHERE account=? AND "
+                                    "source_id LIKE ?", (account, source_id + ":%")).fetchone()[0]
+                usage = conn.execute("SELECT COALESCE(SUM(calls),0),COALESCE(SUM(input_tokens),0),"
+                                     "COALESCE(SUM(output_tokens),0) FROM group_usage_v1 "
+                                     "WHERE account=? AND (source_id LIKE ? OR source_id=?)",
+                                     (account, source_id + ":%", source_id)).fetchone()
                 sources.append({"sourceId": source_id, "kind": "api",
                                 "label": meta[1] if meta else "旧 API 来源",
                                 **({"protocol": meta[0]} if meta else {}),
                                 "messageCount": insights, "portraitCount": portraits, "guidanceCount": guidance,
+                                "plusCount": plus, "usageCalls": usage[0],
+                                "usageIn": usage[1], "usageOut": usage[2],
                                 "suspended": suspended})
         return sources
 
@@ -831,10 +877,203 @@ class ResultStore:
                                "AND source_id=? AND digest=?", identity).fetchone()
         return self.cipher.loads(row[0]) if row else None
 
+    _GROUP_MESSAGE_FIELDS = ("id", "_sort", "senderId", "senderName", "kind", "type",
+                             "text", "time", "replyToUser")
+
+    def group_messages_put(self, account, session, rows, *, conn=None):
+        """Insert standardized rows into the shared message layer.
+
+        Only model-independent fields are accepted; per-source labels never enter
+        this table. Dedup keys on the stable message id.
+        """
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_messages_put(account, session, rows, conn=owned)
+        inserted = 0
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                continue
+            sort = row.get("_sort") if isinstance(row.get("_sort"), list) else []
+            text = str(row.get("text") or "")
+            fingerprint = [text, str(row.get("type") or ""), str(row.get("senderId") or ""),
+                           int(row.get("time") or 0), str(row.get("replyToUser") or "")]
+            digest = hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO group_messages_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (account, session, row["id"], int(sort[0] if len(sort) > 0 and sort[0] else 0),
+                 str(sort[1]) if len(sort) > 1 else "", int(sort[2]) if len(sort) > 2 and sort[2] else 0,
+                 str(row.get("senderId") or ""), str(row.get("senderName") or ""),
+                 str(row.get("kind") or "other"), str(row.get("type") or ""), text,
+                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest))
+            if cursor.rowcount and self.fts_enabled:
+                conn.execute("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
+                             (cursor.lastrowid, " ".join(text)))
+            inserted += cursor.rowcount
+        return inserted
+
+    def group_messages_window(self, account, session, bounds, page_size=200):
+        """Reconstruct collected pages in the legacy shape: newest chunk first,
+        rows chronological inside each chunk."""
+        rows = []
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to "
+                "FROM group_messages_v1 WHERE account=? AND session=? AND time>=? AND time<=? "
+                "ORDER BY sort_seq,shard,local_id",
+                (account, session, int(bounds[0]), int(bounds[1]))).fetchall()
+        messages = []
+        for row in rows:
+            message = {"id": row[0], "_sort": [row[1], row[2], row[3]],
+                       "senderId": row[4], "senderName": row[5], "kind": row[6],
+                       "type": row[7], "text": row[8], "time": row[9]}
+            if row[10]:
+                message["replyToUser"] = row[10]
+            messages.append(message)
+        chunks = [messages[start:start + page_size] for start in range(0, len(messages), page_size)]
+        return chunks[::-1]
+
+    def group_messages_count(self, account, session, *, conn=None):
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_messages_count(account, session, conn=owned)
+        return conn.execute("SELECT COUNT(*) FROM group_messages_v1 WHERE account=? AND session=?",
+                            (account, session)).fetchone()[0]
+
+    def group_message_inventory_save(self, account, session, highwater, *, conn=None):
+        if conn is None:
+            with self.connect() as owned:
+                return self.group_message_inventory_save(account, session, highwater, conn=owned)
+        count = self.group_messages_count(account, session, conn=conn)
+        conn.execute("INSERT OR REPLACE INTO group_message_inventory_v1 VALUES (?,?,?,?,?)",
+                     (account, session, highwater, count, int(time.time() * 1000)))
+
+    def group_message_inventory_get(self, account, session):
+        with self.connect() as conn:
+            row = conn.execute("SELECT highwater,count,updated_at FROM group_message_inventory_v1 "
+                               "WHERE account=? AND session=?", (account, session)).fetchone()
+        return {"highwater": row[0], "count": row[1], "updatedAt": row[2]} if row else None
+
+    def group_messages_search(self, account, session, query, *, sender=None, bounds=None, limit=50):
+        """Substring retrieval over the standardized layer (2+ characters)."""
+        query = str(query or "").strip()
+        if not query:
+            raise ValueError("empty search query")
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if sender:
+            filters.append("m.sender_id=?")
+            params.append(sender)
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        if self.fts_enabled:
+            match = '"' + " ".join(query).replace('"', '""') + '"'
+            filters.append("group_messages_fts MATCH ?")
+            params.append(match)
+        else:
+            filters.append("m.text LIKE ? ESCAPE '\\'")
+            params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%")
+                          .replace("_", "\\_") + "%")
+        joined = ("FROM group_messages_v1 m JOIN group_messages_fts "
+                  "ON group_messages_fts.rowid = m.rowid" if self.fts_enabled
+                  else "FROM group_messages_v1 m")
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.id,m.sort_seq,m.shard,m.local_id,m.sender_id,m.sender_name,m.kind,"
+                "m.type,m.text,m.time,m.reply_to " + joined +
+                " WHERE " + " AND ".join(filters) + " ORDER BY m.sort_seq DESC LIMIT ?",
+                params).fetchall()
+        return [{"id": row[0], "_sort": [row[1], row[2], row[3]], "senderId": row[4],
+                 "senderName": row[5], "kind": row[6], "type": row[7], "text": row[8],
+                 "time": row[9], **({"replyToUser": row[10]} if row[10] else {})} for row in rows]
+
+    def group_member_aggregates(self, account, session, bounds=None, limit=500):
+        """SQL-side per-member preprocessing: counts, kinds, first/last, hour histogram."""
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        # Local analysis time is fixed UTC+8 (see history_browser.date_bounds).
+        hours = ",".join(f"SUM(CAST(m.time/3600000+8 AS INTEGER)%24={hour})"
+                         for hour in range(24))
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.sender_id,m.sender_name,COUNT(*),MIN(m.time),MAX(m.time),"
+                f"SUM(m.kind='text'),SUM(m.kind='image'),{hours} "
+                "FROM group_messages_v1 m WHERE " + " AND ".join(filters) +
+                " GROUP BY m.sender_id ORDER BY COUNT(*) DESC LIMIT ?", params).fetchall()
+        return [{"senderId": row[0], "senderName": row[1], "count": row[2], "first": row[3],
+                 "last": row[4], "kinds": {"text": row[5], "image": row[6], "other": row[2] - row[5] - row[6]},
+                 "hours": list(row[7:])} for row in rows]
+
+    def group_reply_pairs(self, account, session, bounds=None, limit=200):
+        """Reply-relationship counts, the durable part of the interaction graph."""
+        filters, params = ["m.account=?", "m.session=?", "m.reply_to IS NOT NULL"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        params.append(max(1, int(limit)))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT r.sender_id,m.sender_id,COUNT(*) FROM group_messages_v1 m "
+                "JOIN group_messages_v1 r ON r.account=m.account AND r.session=m.session "
+                "AND r.id=m.reply_to WHERE " + " AND ".join(filters) +
+                " GROUP BY r.sender_id,m.sender_id ORDER BY COUNT(*) DESC LIMIT ?", params).fetchall()
+        return [{"repliedTo": row[0], "replier": row[1], "count": row[2]} for row in rows]
+
+    def group_message_overview(self, account, session, bounds=None, days=60):
+        """Totals and the most recent per-day counts for one group window."""
+        filters, params = ["m.account=?", "m.session=?"], [account, session]
+        if bounds:
+            filters.append("m.time>=?")
+            filters.append("m.time<=?")
+            params += [int(bounds[0]), int(bounds[1])]
+        where = " WHERE " + " AND ".join(filters)
+        with self.connect() as conn:
+            total, members, first, last = conn.execute(
+                "SELECT COUNT(*),COUNT(DISTINCT m.sender_id),MIN(m.time),MAX(m.time) "
+                "FROM group_messages_v1 m" + where, params).fetchone()
+            # Local days are fixed UTC+8 (see history_browser.date_bounds).
+            buckets = conn.execute(
+                "SELECT CAST((m.time+28800000)/86400000 AS INTEGER) AS day,COUNT(*) "
+                "FROM group_messages_v1 m" + where +
+                " GROUP BY day ORDER BY day DESC LIMIT ?", (*params, max(1, int(days)))).fetchall()
+        return {"count": total, "members": members, "first": first, "last": last,
+                "days": [{"start": day * 86400000 - 28800000, "count": count}
+                         for day, count in buckets]}
+
     def group_plus_save(self, identity, result):
         payload = self.cipher.dumps(result)
         with self.connect() as conn:
             conn.execute("INSERT OR REPLACE INTO group_plus_v1 VALUES (?,?,?,?,?)", (*identity, payload))
+
+    def group_usage_add(self, account, session, source_id, feature, usage):
+        """Accumulate one executed batch's token usage; None/blank usage is a no-op."""
+        if not isinstance(usage, dict):
+            return
+        input_tokens = usage.get("input_tokens", usage.get("prompt_tokens"))
+        output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
+        if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
+            return
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO group_usage_v1 VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT(account,session,source_id,feature) DO UPDATE SET "
+                "calls=calls+1,input_tokens=input_tokens+excluded.input_tokens,"
+                "output_tokens=output_tokens+excluded.output_tokens",
+                (account, session, source_id, feature, 1, max(0, input_tokens), max(0, output_tokens)))
+
+    def group_usage_totals(self, account, session):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT source_id,feature,calls,input_tokens,output_tokens FROM group_usage_v1 "
+                "WHERE account=? AND session=? ORDER BY source_id,feature", (account, session)).fetchall()
+        return [{"sourceId": row[0], "feature": row[1], "calls": row[2],
+                 "inputTokens": row[3], "outputTokens": row[4]} for row in rows]
 
     def clear_analysis_cache(self, account, source_id):
         with self.connect() as conn:
@@ -853,6 +1092,9 @@ class ResultStore:
                 for table in ("api_insights_v1", "api_portrait_v1", "api_guidance_v1", "group_plus_v1"):
                     conn.execute(f"DELETE FROM {table} WHERE account=? AND source_id LIKE ?",
                                  (account, source_id + ":%"))
+                # Usage rows carry the bare source id (no ":plus" namespace).
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND (source_id LIKE ? OR source_id=?)",
+                             (account, source_id + ":%", source_id))
                 # A saved source record with zero rows may still carry stale config/job
                 # state, so clearing it must remove that record too.
                 conn.execute("DELETE FROM api_source_meta_v1 WHERE account=? AND source_id=?",
@@ -886,6 +1128,10 @@ class ResultStore:
             if source_id == LOCAL_SOURCE_ID:
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, source_id + ":plus"))
+                # The shared group-view checkpoints belong to the session scope.
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, SHARED_GROUP_SOURCE + ":plus"))
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND session=?", (account, user))
                 message_tables = ("results_v2", "analysis_skips", "fine_results_v1", "fine_skips_v1",
                                   "profile_tokens_v1", "profile_tokens_ready_v1") if subject is None else ()
                 for table in message_tables:
@@ -916,6 +1162,9 @@ class ResultStore:
                         "DELETE FROM api_insights_v1 WHERE account=? AND session=? AND " + source_query, args).rowcount
                 conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
                              (account, user, source_id.split(":")[0] + ":plus"))
+                conn.execute("DELETE FROM group_plus_v1 WHERE account=? AND session=? AND source_id=?",
+                             (account, user, SHARED_GROUP_SOURCE + ":plus"))
+                conn.execute("DELETE FROM group_usage_v1 WHERE account=? AND session=?", (account, user))
                 query = "DELETE FROM api_portrait_v1 WHERE account=? AND session=? AND " + source_query
                 if subject is not None:
                     query += " AND subject=?"

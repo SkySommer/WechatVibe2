@@ -3508,6 +3508,8 @@ function renderMembers(profile) {
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
+      lightSourceId: source.lightProfileId || undefined,
+      lightModel: source.profiles?.find(item => item.id === source.lightProfileId)?.name,
       groupId:user,
       requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
       start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
@@ -3535,6 +3537,10 @@ function renderMembers(profile) {
       ask(body,signal) {
         if (!valid()) throw Error();
         return api("/api/group-plus",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
+      },
+      agent(body,signal) {
+        if (!valid()) throw Error();
+        return api("/api/group-agent",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
       },
       locate(cursor,id) {
         if (valid()) { switchView("chat"); void jumpToHistory(cursor,id); }
@@ -5040,6 +5046,37 @@ function showApiProfiles() {
   select.value = profiles.some(item => item.id === settingsState.apiProfileId)
     ? settingsState.apiProfileId : "";
 }
+function syncLightProfileSelect() {
+  const select = byId("selectLightProfile");
+  if (!select) return;
+  const profiles = modelProfiles();
+  const selected = settingsState.modelSourceSnapshot?.lightProfileId || "";
+  select.replaceChildren();
+  const blank = document.createElement("option");
+  blank.value = "";
+  blank.textContent = "不使用（跟随当前模型）";
+  select.appendChild(blank);
+  for (const profile of profiles) {
+    const option = document.createElement("option");
+    option.value = profile.id;
+    option.textContent = `${profile.name}（${profile.model}）`;
+    select.appendChild(option);
+  }
+  select.value = profiles.some(item => item.id === selected) ? selected : "";
+}
+async function setLightProfile(profileId) {
+  const select = byId("selectLightProfile");
+  select.disabled = true;
+  try {
+    await api("/api/model-source/light", {method: "POST",
+      body: JSON.stringify({profileId: profileId || null})});
+  } catch (error) {
+    text("modelSourceStatus", error.message || "轻量模型设置失败");
+  } finally {
+    select.disabled = false;
+  }
+  await loadModelSource();
+}
 function loadApiProfileDraft(profileId, markDirty = true) {
   const profile = modelProfiles().find(item => item.id === profileId) || null;
   settingsState.apiProfileId = profile?.id || "";
@@ -5078,6 +5115,7 @@ function showModelSource(data) {
   resolveEditedProfileId(data.mode === "api" ? (data.api?.id || "") : "");
   byId("selectModelSource").value = data.mode;
   showApiProfiles();
+  syncLightProfileSelect();
   const profile = editedApiProfile();
   byId("inputApiProfileName").value = profile?.name || "";
   byId("selectApiProtocol").value = profile?.protocol || data.api?.protocol || "responses";
@@ -6069,6 +6107,8 @@ let analysisCacheRequest = 0;
 let analysisCacheBusy = false;
 let pendingAnalysisCacheClear = null;
 function renderAnalysisCache(data) {
+  const compactUsage = value => value >= 1000000 ? (value/1000000).toFixed(1)+"M" :
+    value >= 1000 ? (value/1000).toFixed(1)+"k" : String(value||0);
   const list = byId("analysisCacheList");
   list.replaceChildren();
   if (!data.sources.length) status(list, "暂无分析缓存");
@@ -6086,7 +6126,10 @@ function renderAnalysisCache(data) {
     const main = element("div", "analysis-cache-card-main");
     const label = source.kind === "local" ? "本地 Laya" : source.label || "API 模型";
     const title = element("strong", "", label);
-    const count = element("span", "", `消息分析 ${source.messageCount} · 画像 ${source.portraitCount}${source.suspended ? " · 已暂停" : ""}`);
+    const count = element("span", "", `消息分析 ${source.messageCount} · 画像 ${source.portraitCount}` +
+      (source.plusCount ? ` · 四页 ${source.plusCount}` : "") +
+      (source.usageCalls ? ` · 入${compactUsage(source.usageIn)}/出${compactUsage(source.usageOut)}` : "") +
+      (source.suspended ? " · 已暂停" : ""));
     main.append(title, count);
     const clear = element("button", "settings-danger-btn", "清除");
     clear.type = "button";
@@ -6775,6 +6818,7 @@ byId("selectModelSource").addEventListener("change", () => {
   invalidateModelDiscovery();
   showModelSourceMode();
 });
+byId("selectLightProfile").addEventListener("change", event => { void setLightProfile(event.target.value); });
 byId("selectApiProfile").addEventListener("change", event => {
   showApiProfileDeleteConfirm(false);
   loadApiProfileDraft(event.target.value);

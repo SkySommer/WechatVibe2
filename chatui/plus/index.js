@@ -1,14 +1,20 @@
 import * as network from "./network.js";
+import {el} from "./roles.js";
 import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
+import * as summaries from "./summaries.js";
 
-import {collect,compatible,requireRunning} from "./resume.js";
+import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
 const tabs = {network,roles,topics,fun};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
   [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
+versions.member_summaries = summaries.revision + "/" + summaries.analyze.toString();
 const labels = ["关系网络","群内角色","话题热点","趣味分析"];
+// High-volume batches may run on the configured light model; its checkpoints and
+// cache identity follow the light source, so heavy-model switches keep them.
+const lightKeys = new Set(["topics-v1","member_summaries"]);
 const day = date => new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
 
 export function openPlus(host) {
@@ -22,12 +28,19 @@ export function openPlus(host) {
       <select aria-label="总结风格" hidden><option>幽默锐评版</option><option>客观分析版</option><option>温情回忆版</option></select>
       <button class="wp-ai">本页 AI 分析</button><button data-force>重新分析</button>
       <button data-stop hidden>结束分析</button>
+      <button class="wp-summaries">成员摘要</button>
+      <input class="wp-agent-q" type="text" maxlength="500" placeholder="深度分析：例如「这个群谁最有影响力？」" autocomplete="off" spellcheck="false">
+      <button class="wp-agent">深度分析</button>
     </section>
-    <div role="status"></div><div class="wp-body"></div>`;
+    <div class="wp-meta" role="note"></div>
+    <div role="status"></div>
+    <div class="wp-agent-view" hidden></div><div class="wp-body"></div>`;
   const get = s => dialog.querySelector(s);
   const [start,end] = dialog.querySelectorAll("input");
   const style = get("select"), body = get(".wp-body"), ai = get(".wp-ai");
+  const agentQ = get(".wp-agent-q"), agent = get(".wp-agent"), agentView = get(".wp-agent-view");
   const force = get("[data-force]"), stop = get("[data-stop]");
+  const sum = get(".wp-summaries");
   const today = new Date(), first = new Date();
   first.setDate(today.getDate()-29);
   start.value = day(first);
@@ -42,14 +55,31 @@ export function openPlus(host) {
   const ready = () => progress("分析完成 · "+range+" · "+ctx.messages.length+" 条消息 · "+ctx.members.length+" 位成员"+
     (ctx.messages.length ? (records[slot()]?.partial ? " · 本页有未完成批次，可继续分析" : "") : " · 该时段暂无记录"));
   function controls() {
-    for (const el of dialog.querySelectorAll("input,select,nav button,[data-load]")) el.disabled = !!task || stopping;
-    ai.disabled = force.disabled = !!task || stopping || !ctx?.messages.length;
+    for (const control of dialog.querySelectorAll("input,select,nav button,[data-load]")) control.disabled = !!task || stopping;
+    ai.disabled = force.disabled = agent.disabled = sum.disabled = !!task || stopping || !ctx?.messages.length;
+    agentQ.disabled = !!task || stopping;
     stop.hidden = !task && !host.requested?.() && !stopping;
     stop.disabled = stopping;
     get("[data-load]").textContent = host.requested?.() ? "更新范围" : "开始分析";
   }
   async function cache(args,signal) {
     return host.cache ? host.cache({bounds,versions,...args},signal) : {};
+  }
+  const compact = value => value >= 1000000 ? (value/1000000).toFixed(1)+"M" :
+    value >= 1000 ? (value/1000).toFixed(1)+"k" : String(value||0);
+  function renderMeta(saved) {
+    const meta = get(".wp-meta");
+    if (!meta) return;
+    const names = Object.keys(saved.ai || {});
+    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味"};
+    const cached = names.length ? names.map(name=>label[name]||name).join("/")+ " 已有缓存" : "暂无 AI 缓存";
+    const usage = (saved.usage || []).reduce((sum,row)=>({calls:sum.calls+row.calls,
+      in:sum.in+row.inputTokens, out:sum.out+row.outputTokens}), {calls:0,in:0,out:0});
+    const tokens = usage.calls ? ` · 用量：入 ${compact(usage.in)} / 出 ${compact(usage.out)}（${usage.calls} 次）` : "";
+    meta.title = (saved.usage || []).map(row =>
+      `${row.feature}：入 ${compact(row.inputTokens)} / 出 ${compact(row.outputTokens)} ×${row.calls}`).join("；");
+    const light = host.lightModel ? ` · 话题批次：轻量模型「${host.lightModel}」` : "";
+    meta.textContent = `缓存：统计${saved.stats ? "✓" : "✗"} · ${cached}${tokens}${light}`;
   }
   async function begin(signal) {
     signal.throwIfAborted();
@@ -126,6 +156,7 @@ export function openPlus(host) {
       progress("正在加载缓存…");
       const saved = await cache({action:"open",latest},signal);
       signal.throwIfAborted();
+      renderMeta(saved);
       if (latest && saved.lastBounds) {
         bounds = saved.lastBounds;
         start.value = day(new Date(bounds[0]));
@@ -154,7 +185,9 @@ export function openPlus(host) {
           worker.onerror = reject;
           signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
           for (const page of pages) worker.postMessage({page});
-          worker.postMessage({roster:host.roster,previous});
+          // Member portraits are per-model data; the shared stats checkpoint must
+          // not embed them, so the worker only receives identity fields.
+          worker.postMessage({roster:host.roster.map(({id,name,avatar})=>({id,name,avatar})),previous});
         });
         requireRunning(host,signal);
         result.token ||= crypto.randomUUID();
@@ -176,6 +209,7 @@ export function openPlus(host) {
     run(async signal=>{
       const job = tab === "fun" ? style.value : tab;
       await begin(signal);
+      await attachLabels(ctx, cache, progress, signal);
       async function checkpoint(value,partial=true) {
         const record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
         await cache({action:"save",feature:tab,style:style.value,value:record});
@@ -188,7 +222,9 @@ export function openPlus(host) {
         const detail = get("[role=status]");
         if (!detail.textContent.includes("/")) progress("正在分析 · 第 "+(batch+1)+" 批");
         batch++;
-        const result = await host.ask({key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch},signal);
+        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch};
+        if (host.lightSourceId && lightKeys.has(key)) body.tier = "light";
+        const result = await host.ask(body,signal);
         signal.throwIfAborted();
         return result;
       }
@@ -216,6 +252,71 @@ export function openPlus(host) {
   });
   ai.onclick = ()=>generate(false);
   force.onclick = ()=>generate(true);
+  function deepAnalysis() {
+    const question = agentQ.value.trim();
+    if (!question || task || stopping) return;
+    if (!host.agent) return progress("当前版本不支持深度分析。");
+    run(async signal=>{
+      await begin(signal);
+      agentView.hidden = false;
+      agentView.replaceChildren(el("p","wp-agent-status","深度分析 · 查询与分析中，可随时结束分析…"));
+      progress("深度分析 · 运行中…");
+      const result = await host.agent({instruction:question,approved:true,bounds},signal);
+      signal.throwIfAborted();
+      const answer = result.answer;
+      const dismiss = el("button","wp-agent-close","关闭结果");
+      dismiss.type = "button";
+      dismiss.onclick = ()=>{ agentView.hidden = true; agentQ.value = ""; };
+      agentView.replaceChildren(el("p","wp-agent-answer",
+        answer && typeof answer.summary === "string" ? answer.summary :
+        JSON.stringify(answer ?? result, null, 1)), dismiss);
+      progress("深度分析完成 · "+result.rounds+" 轮查询");
+    });
+  }
+  agent.onclick = deepAnalysis;
+  agentQ.addEventListener("keydown", event=>{ if (event.key==="Enter") { event.preventDefault(); deepAnalysis(); } });
+  function generateSummaries() {
+    if (task || stopping || !ctx?.messages.length) return;
+    if (!host.model) return progress("成员摘要需要 API 模型。请先在原模型菜单中选择 API 模型。");
+    if (!confirm("授权将"+range+"的成员统计与发言样本分批发送至 "+host.model+" 以生成成员摘要？已分析的成员将复用缓存。")) return;
+    run(async signal=>{
+      await begin(signal);
+      await attachLabels(ctx, cache, progress, signal);
+      const prior = records["member_summaries"]?.value;
+      let record;
+      const result = await summaries.analyze({...ctx,signal,prior,style:"",progress,
+        async ask(key,instruction,data){
+          requireRunning(host,signal);
+          const body = {key,instruction,data,bounds,version:versions.member_summaries,approved:true};
+          if (host.lightSourceId && lightKeys.has(key)) body.tier = "light";
+          const part = await host.ask(body,signal);
+          signal.throwIfAborted();
+          return part;
+        },
+        async checkpoint(value,partial=true){
+          record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
+          await cache({action:"save",feature:"member_summaries",value:record});
+          records["member_summaries"] = record;
+          signal.throwIfAborted();
+        }});
+      record = {value:result,partial:false,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
+      records["member_summaries"] = record;
+      await cache({action:"save",feature:"member_summaries",value:record});
+      signal.throwIfAborted();
+      const names = new Map(ctx.members.map(m=>[m.id,m.name]));
+      const list = el("div","wp-summaries-list");
+      for (const s of result.summaries) {
+        list.append(el("p","wp-summaries-item",(names.get(s.id)||s.id)+"："+s.content));
+      }
+      const dismiss = el("button","wp-agent-close","关闭");
+      dismiss.type = "button";
+      dismiss.onclick = ()=>{ agentView.hidden = true; };
+      agentView.hidden = false;
+      agentView.replaceChildren(list, dismiss);
+      progress("成员摘要完成 · "+result.summaries.length+" 位成员"+(host.lightSourceId?"（轻量模型）":""));
+    });
+  }
+  sum.onclick = generateSummaries;
   stop.onclick = async ()=>{
     if (stopping) return;
     stopping = true;

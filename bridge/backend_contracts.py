@@ -14,6 +14,9 @@ from message_contracts import (API_INSIGHT_REVISION, FINE_LABEL_SCHEMA, api_insi
 from portrait_contracts import API_PORTRAIT_REVISION, api_portrait_scope
 
 LOCAL_SOURCE_ID = "local:laya"
+# Namespace for group-analysis checkpoints that do not depend on a model source
+# (stats, pending collection state, window pointers). Shared by every source.
+SHARED_GROUP_SOURCE = "shared"
 
 
 class ModelSourceUnavailable(RuntimeError):

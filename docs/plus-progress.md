@@ -88,3 +88,70 @@
 第五轮 [51444903029](https://github.com/SkySommer/WechatVibe2/actions/runs/51444903029) 在 Windows Server 2022 x64 成功。构建提交 3d74cdf0ce9f31d8308f4a8e97302111d7123933。npm test 通过（Node 829 项、12 组脚本、Python 套件含原有 2 项条件跳过），本地 Laya CPU 推理、Chromium 合成 UI 测试通过。Linux 单独运行 test_real_backend.py 的 3 项账号状态问题未在 Windows 重现。
 
 已验证 WechatVibe.exe、8,251 个暂存清单文件、双版本 ZIP 和 SHA256，四项 Artifact 已上传，保留 30 天。未在实际 Windows 10/11 桌面启动客户端，未发布 Release。见 [PR #2](https://github.com/SkySommer/WechatVibe2/pull/2)。
+
+## Claude 迭代（2026-12-27，claude/plus-shared-data-layer，三层架构阶段 1）
+
+依据 `.local/audit/WechatVibe-群聊分析架构审计报告.md` 与《架构升级计划》，实施「统一数据层与跨模型共享」阶段：群聊四页的标准化消息页、基础统计与读取断点不再按模型来源隔离，切换 API 模型后复用已有读取与统计，只重跑目标模型尚未完成的语义任务。
+
+### 内容
+
+- 共享检查点命名空间（`bridge/group_snapshots.py`）：`stats`/`pending`/窗口指针改存 `shared:plus` 身份下（常量 `SHARED_GROUP_SOURCE` 位于 `bridge/backend_contracts.py`）；四页 AI 结果（network/roles/topics/fun/comments）仍按 `源ID:plus` 隔离，键路径与旧摘要基数不变，旧缓存继续可读。
+- 统一标准化消息层（`bridge/result_store.py`）：新增 `group_messages_v1`（按稳定消息 id 去重，含 content_hash，只收模型无关字段，情绪/意图标签永不入库）与 `group_message_inventory_v1`（覆盖水位）；`pending` 保存改为行入表 + 状态检查点，`resume`/`open` 从表按时间窗重建页（新块在前、块内按时间正序，兼容 worker 既有消费顺序）。
+- 标签与共享数据解耦：`chatui/plus/resume.js` 的 collect 不再逐页读取标签；新增 `attachLabels`（每 200 条一批）在生成阶段按当前来源统一附加情绪/意图；`chatui/plus/index.js` 传给 worker 的 roster 剥离成员画像，保证共享统计不含任何来源数据。
+- 旧缓存兼容：共享层未命中时回退读取旧的按源检查点（只读不写回）；`pending` 显式重置写入墓碑，避免回退 resurrect 旧页。
+- 清理语义：`clear_analysis_cache`（按来源清除）天然不触碰 `shared:plus`；`clear_scope`（按会话清除）现在连同共享检查点一并清除（`bridge/result_store.py`）。消息表属聊天数据副本，两种清除均保留。
+
+### 验证（Windows 11 x64 本机）
+
+- 新增 `bridge/test_group_shared_layer.py` 6 项：跨源统计复用、pending 行入表/去重/剥离标签/时间窗重建、重置墓碑、按源清除保留共享层、AI 结果按源隔离、旧格式统计回退。
+- Python 全量 952 项：950 通过；2 项失败（`test_backend_layers` 层边界扫描 `backend_service` 含 `connect`、`test_analysis_scope_reset` 串行化计时）经干净 main 基线（worktree 8ef200d）复跑确认为主干既有问题，与本轮无关。
+- Node 全量（设 `WECHATVIBE_PYTHON` 指向 venv）838 项全部通过；`tests/plus-resume.test.cjs` 按新契约更新（collect 零标签读取、attachLabels 全上下文附加）。
+- `npm run typecheck` 通过。
+
+### 遗留
+
+- 旧检查点若含历史标签数据（升级前写入），在共享统计回退读取时原样呈现，重新分析一次即被无标签版本覆盖。
+- 2 项主干既有测试失败未在本轮处理；`group_snapshots` 模块直连 SQL 的模式系沿袭既有代码，后续可下沉仓储层。
+- 本阶段为三层架构第 1 步；后续阶段（第一层预处理服务化、第二层轻量批量、第三层 Agent、增量与缓存、UI 与构建）另行迭代。
+
+### 阶段 2 追加（同分支，第一层预处理）
+
+- `bridge/result_store.py`：标准化消息层新增 SQL 侧预处理——`group_messages_search`（FTS5 全文检索，中文逐字分词短语匹配，无 FTS5 环境自动降级 LIKE）、`group_member_aggregates`（按成员的条数/首末时间/类型分布/24 小时时段直方图，固定 UTC+8，与 `history_browser.date_bounds` 一致）、`group_reply_pairs`（回复关系对计数）。数据源为共享消息表，不依赖任何模型；供后续 Agent 按需查询与增量影响标记使用。
+- `bridge/test_group_shared_layer.py` 新增检索/聚合/回复对测试；Python 全量 953 项中 951 通过，仅剩主干既有的 2 项失败（见上）。
+
+### 阶段 3 追加（同分支，第二层轻量模型路由）
+
+- 轻量模型档（镜像既有 assistantProfileId 旁路）：`bridge/model_source.py` 新增 `lightProfileId` 持久化、`set_light_profile`/`light_selection`，`public()` 暴露该字段；`POST /api/model-source/light` 配置（`bridge/real_http.py`、`backend_service.model_source_light_select`）。
+- 分层路由：`bridge/group_plus.py` 按 `tier:"light"` 把高频键（`topics-v1`，`LIGHT_KEYS`）路由到轻量档案；缓存与检查点身份跟随实际执行源——**切换重型模型不再作废轻量层的话题结果**；轻量档案未配置/未存密钥时回退当前源。`bridge/group_snapshots.py` 中话题检查点身份同步按源解析（`LIGHT_FEATURE_KEYS`）。
+- 前端：`chatui/plus/index.js` 对轻量键附加 `tier`（配置了轻量模型才发送）；`chatui/app.js` host 暴露 `lightSourceId`。配置入口 UI 留待界面阶段。
+- 验证：`test_group_shared_layer` 新增 2 项（轻量路由与缓存身份、话题检查点跟随轻量源）；`test_model_source` 契约更新（`lightProfileId` 字段）。Python 全量 955 项 953 过（仅剩主干既有 2 项），Node 全量 838 项全绿，typecheck 通过。
+
+### 阶段 4 追加（同分支，第三层 Agent 编排）
+
+- 受控查询面（`bridge/agent_tools.py`）：`AgentQueries` 封装 5 个硬上限工具——`overview`（总量/成员数/每日计数）、`member_stats`、`reply_pairs`、`search_messages`（≤30 条/查询长度≤64 字）、`member_profiles`（已保存画像摘要），整个运行共享 6 万字符结果预算，超限抛 `BudgetExhausted` 并在循环内转为「请基于已有信息作答」提示。只读共享消息层与既有分析结果，绝不直读微信库。
+- 编排循环（`bridge/group_agent.py`，`POST /api/group-agent`）：协议无关的有界工具循环——每轮模型返回一个 JSON（`queries` 或 `answer`），后端执行查询并回灌，最多 6 轮；沿用 group_plus 的租约/epoch/防注入纪律，运行在当前（重型）模型上。容错解析抽为 `group_plus.parse_model_json` 复用。
+- 新增仓库查询 `group_message_overview`（总量 + 最近 60 天每日计数，固定 UTC+8）。
+- 验证：新增 `bridge/test_group_agent.py` 4 项（查询面与上限、两轮循环到答案、预算耗尽与轮次上限、请求校验）；Python 全量 959 项 957 过（仅剩主干既有 2 项）。
+
+### 阶段 5 追加（同分支，界面与反馈闭环）
+
+- Token 用量记账：`group_usage_v1` 按源×功能累计执行批次（缓存命中不记账），`open` 响应带回 `usage`；按源清除/按会话清除同步清账（usage 行存裸源 id，清理条件含精确匹配）。
+- 设置界面：API 配置区新增「轻量模型（话题等高频批次）」选择（`chatui/index.html` + `chatui/app.js` 的 `syncLightProfileSelect`/`setLightProfile`，变更即写 `/api/model-source/light` 并刷新模型快照）。
+- 四页弹窗（`chatui/plus/index.js`）：新增缓存元信息行（统计有无、已缓存页签、累计 Token、轻量模型标注）与「深度分析」入口（输入指令 → `/api/group-agent` 有界循环 → 渲染回答，可随时结束分析）；controls 同步禁用新控件。
+- 验证：`tests/plus-ui.py` Playwright 全场景通过（修一处 harness 沙箱兼容——host 的轻量模型名改从快照 profiles 解析，不引用未注入的 modelProfiles）；Node 全量 838 项全绿；index/app/resume 语法校验通过；Python 组套件 23 项（含新增 usage 记账 1 项）全过。
+
+### 验收反馈修复（同分支）
+
+- 话题热点：向后扩展时间窗（如 12.16–12.26 已分析后扩到 11.26–12.26）现在复用已分析的尾部标签，仅对新增的更早时段发起批次；尾部话题名不泄漏进新批次的上下文，事件跨窗续接（`chatui/plus/topics.js` + 回归测试）。
+- 深度分析结果增加关闭按钮（902fc5f）。
+
+### 验收反馈第二轮（同分支）
+
+- 话题热点复用升级为任意重叠范围：prior 标签按消息 id 全量对账（不再限于首/尾连续段），批内过滤已标注消息，洞状历史（多段旧窗口并存）同样只分析未标注部分；prior 话题名不进入新批次上下文（`chatui/plus/topics.js` + 洞状覆盖回归测试）。
+- 用量前端可见：设置 → 分析缓存卡片新增「四页 N · 入X/出Y」计数（`result_store.analysis_cache_sources` 新增 plusCount/usage 字段）；四页弹窗元信息行悬停显示分功能用量明细。
+
+### 阶段 6 追加（同分支，成员阶段性摘要）
+
+- 新增 `chatui/plus/summaries.js`：按成员×窗口生成结构化阶段摘要（内容 ≤160 字 + 证据样本消息 id），成员键未变化即复用缓存，5 人/批逐批检查点；走 `key=member_summaries`、纳入轻量模型路由（`group_plus.LIGHT_KEYS`、`group_snapshots.LIGHT_FEATURE_KEYS`/`FEATURES`）。
+- 四页弹窗新增「成员摘要」按钮：生成后在结果区渲染成员摘要列表（可关闭）；成员摘要供 Agent `member_profiles` 工具读取（`agent_tools` 返回最近保存的摘要及证据）。
+- 测试：新增 `tests/plus-summaries.test.cjs`（增量跳过/分批/证据映射/排除规则/格式校验）与 `test_group_agent` 摘要读取断言；`test_group_snapshots` 改为显式排除 fun（FEATURES 追加成员摘要后原 `[:-1]` 切片假设失效）。Node 全量 842 项、Python 全量 960 项中 958 过（仅剩主干既有 2 项），Playwright 全场景通过。

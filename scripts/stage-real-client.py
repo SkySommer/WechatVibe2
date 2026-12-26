@@ -5,6 +5,8 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
+import re
 import shutil
 from pathlib import Path
 
@@ -23,7 +25,7 @@ SCRIPTS = (
     "advisor-companion.cjs", "advisor-preload.cjs",
 )
 BRIDGE = (
-    "group_plus.py", "group_snapshots.py",
+    "group_plus.py", "group_snapshots.py", "agent_tools.py", "group_agent.py",
     "account_api.py", "account_store.py", "account_pin_source.py", "conversation_selection.py",
     "account_leases.py", "process_lock.py", "payload_crypto.py", "payload_recovery.py", "installation_gate.py",
     "api_pool.py", "guidance_contracts.py",
@@ -66,6 +68,7 @@ PUBLIC_FILES = (
     "chatui/plus/index.js", "chatui/plus/resume.js", "chatui/plus/worker.js", "chatui/plus/base.css",
     "chatui/plus/network.js", "chatui/plus/network.css", "chatui/plus/topics.js",
     "chatui/plus/topics.css", "chatui/plus/roles.js", "chatui/plus/fun.js", "chatui/plus/cards.css",
+    "chatui/plus/summaries.js",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "chatui/index.html",
     "chatui/app.js", "chatui/message-labels.js", "chatui/message-insight-adapters.js", "chatui/view-state.js", "chatui/style.css", "chatui/kaomoji.js",
     "chatui/data/analysis-catalog.json", "chatui/assets/wechatvibe-icon.png",
@@ -174,12 +177,43 @@ def public_mappings(source: Path, models: Path) -> list[tuple[Path, Path, Path]]
     return mappings
 
 
+_LOCAL_IMPORT = re.compile(
+    r'from\s+["\'](\.[^"\']+)["\']|import\(\s*["\'](\.[^"\']+)["\']\s*\)|'
+    r'new URL\(\s*["\'](\.[^"\']+)["\']')
+
+
+def client_local_imports(source: Path) -> set[str]:
+    """Local specifiers referenced by staged client JS (static and dynamic)."""
+    found: set[str] = set()
+    for relative in PUBLIC_FILES:
+        path = source / relative
+        if Path(relative).suffix != ".js" or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in _LOCAL_IMPORT.finditer(text):
+            spec = next(part for part in match.groups() if part)
+            found.add(posixpath.normpath(posixpath.join(Path(relative).parent.as_posix(), spec)))
+    return found
+
+
+def client_stage_gaps(source: Path) -> set[str]:
+    """Staged-JS local imports that the allowlist does not cover."""
+    staged = {Path(item).as_posix() for item in PUBLIC_FILES}
+    return {name for name in client_local_imports(source)
+            if name not in staged and (source / name).is_file()}
+
+
 def stage_public(source: Path, models: Path, output: Path) -> dict:
     source, models, output = source.resolve(), models.resolve(), output.absolute()
     if output == source or source.is_relative_to(output) or output == models or models.is_relative_to(output):
         raise ValueError("staging output must not replace a source directory")
     if (output.parent / "client-files.json").exists():
         raise ValueError("client stage already has a manifest; create a new build directory")
+    # A staged-but-unlisted local import would 404 in the packaged client and
+    # take whole panels down with it; fail the build here instead.
+    gaps = client_stage_gaps(source)
+    if gaps:
+        raise ValueError("client stage missing local imports: " + ", ".join(sorted(gaps)))
     runtime_files = verify_runtime_stage(output)
     mappings = public_mappings(source, models)
     names = [relative.as_posix().casefold() for _, relative, _ in mappings]

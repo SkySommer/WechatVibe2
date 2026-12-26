@@ -56,23 +56,28 @@ export async function analyze(ctx) {
   }
   const times = new Map();
   const size = 48;
-  let cursor = 0;
-  while (cursor < ctx.messages.length) {
-    const m = ctx.messages[cursor], label = ctx.prior?.labels?.[m.id];
-    if (typeof label !== "string") break;
-    labels[m.id] = label;
-    names.add(label);
-    alias(m.user);
-    times.set(m.id,m.time);
-    cursor++;
+  // Any prior label for a message in this window is reused, whatever shape the
+  // overlap has (resume, older days added, holes from other windows). Prior topic
+  // names stay out of 已有分类 so fresh batches keep their own causal context.
+  const priorLabels = ctx.prior?.labels || {};
+  const byId = new Map(ctx.messages.map(m=>[m.id,m]));
+  for (const [id,label] of Object.entries(priorLabels)) {
+    const m = byId.get(id);
+    if (m === undefined || typeof label !== "string") continue;
+    labels[id] = label;
+    times.set(id,m.time);
   }
+  const pending = ctx.messages.filter(m=>typeof labels[m.id]!=="string").length;
+  let done = 0;
   for (const e of ctx.prior?.timeline || []) {
     if (e.ids.every(id=>times.has(id))) events.push({...e,ids:[...e.ids]});
   }
   const snapshot = () => ({labels,events:events.filter(e=>e.ids.length>=2),timeline:events});
-  for (let i=cursor; i<ctx.messages.length; i+=size) {
-    ctx.progress("话题语义分类 · "+(1+(i-cursor)/size)+" / "+Math.ceil((ctx.messages.length-cursor)/size));
-    const batch = ctx.messages.slice(i,i+size);
+  for (let i=0; i<ctx.messages.length; i+=size) {
+    const slice = ctx.messages.slice(i,i+size);
+    const batch = slice.filter(m=>typeof labels[m.id]!=="string");
+    if (!batch.length) continue;
+    ctx.progress("话题语义分类 · "+Math.min(done+batch.length,pending)+" / "+pending);
     const data = {
       已有分类:[...names].slice(-24), 近期事件:events.slice(-6).map(e=>e.title),
       前文:ctx.messages.slice(Math.max(i-5,0),i).map(row),
@@ -82,6 +87,7 @@ export async function analyze(ctx) {
     Object.assign(labels, part.labels);
     Object.values(part.labels).forEach(name=>names.add(name));
     batch.forEach(m=>times.set(m.id,m.time));
+    done += batch.length;
     for (const event of part.events) {
       const last = events.slice(-6).reverse().find(e=>e.title===event.title);
       if (last && times.get(event.ids[0])-times.get(last.ids.at(-1))<3600000) {

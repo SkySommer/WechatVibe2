@@ -30,22 +30,25 @@ test("中断后仅拉取未存页，页顺序和断点不变",async()=>{
 
 test("尾页无新消息时不追溯旧页或重查标签，追加统计与全量相同",async()=>{
   const {prepare}=await worker
+  const {attachLabels:attach}=await resume
   const stats={...prepare(rows.slice(0,50),[]),token:"token"}
   const unchanged=await read({model:"模拟",page:async()=>({messages:rows.slice(40,50),hasMoreBefore:true})},
     {stats},()=>assert.fail())
   assert.equal(unchanged.count,0)
   assert.equal(unchanged.previous,stats)
   const {pages,previous}=await read({model:"模拟",page:async()=>({messages:rows.slice(40),hasMoreBefore:true})},
-    {stats},async body=>{
-      if (body.action==="labels") {
-        assert.deepEqual(body.ids,rows.slice(50).map(m=>m.id))
-        return {labels:{"50":{intent:[{label:"邀请"}]}}}
-      }
-    })
+    {stats},async body=>assert.notEqual(body.action,"labels"))
+  assert.deepEqual(pages.flat().map(m=>m.id),rows.slice(50).map(m=>m.id))
   const increment=prepare(pages.flat(),[],previous)
-  assert.equal(increment.messages[50].intent,"邀请")
   assert.deepEqual(increment.network,prepare(rows,[]).network)
   assert.equal(stats.messages.length,50)
+  // Labels are per-model data: generation attaches them for the whole context,
+  // never the shared pages.
+  await attach(increment,async body=>{
+    assert.deepEqual(body.ids,rows.map(m=>m.id))
+    return {labels:{"50":{intent:[{label:"邀请"}]}}}
+  },()=>{},new AbortController().signal)
+  assert.equal(increment.messages[50].intent,"邀请")
   const changed=await read({page:async()=>({messages:[{...rows[49],text:"改动"}]})},{stats})
   assert.equal(changed.previous,null)
 })
@@ -67,6 +70,44 @@ test("话题批次保留五条前文，重启和后续追加均跳过已分类�
   assert.deepEqual(batches,[48,3,4])
   assert.equal(updated.events.length,1)
   assert.equal(updated.events[0].ids.length,55)
+})
+
+test("向后扩展时间窗时复用已分析的尾部标签",async()=>{
+  const {analyze}=await topics
+  const messages=(await worker).prepare(rows,[]).messages
+  const priorLabels={}
+  for (let i=40;i<55;i++) priorLabels[String(i)]="聚餐"
+  let asked=0
+  const ctx={progress(){},messages,async ask(key,instruction,data){
+    asked++
+    const fresh=data.消息.map(m=>m.编号)
+    return {topics:[{name:"夜宵",ids:fresh}],events:[]}
+  }}
+  const result=await analyze({...ctx,prior:{labels:priorLabels,timeline:[]}})
+  assert.equal(asked,1)
+  assert.equal(result.labels["0"],"夜宵")
+  assert.equal(result.labels["39"],"夜宵")
+  for (let i=40;i<55;i++) assert.equal(result.labels[String(i)],"聚餐")
+})
+
+test("任意重叠范围复用：洞状历史与尾部并存",async()=>{
+  const {analyze}=await topics
+  const messages=(await worker).prepare(rows,[]).messages
+  const priorLabels={}
+  for (let i=5;i<15;i++) priorLabels[String(i)]="早茶"
+  for (let i=40;i<50;i++) priorLabels[String(i)]="聚餐"
+  const asked=[]
+  const ctx={progress(){},messages,async ask(key,instruction,data){
+    asked.push(data.消息.length)
+    const fresh=data.消息.map(m=>m.编号)
+    return {topics:[{name:"夜宵",ids:fresh}],events:[]}
+  }}
+  const result=await analyze({...ctx,prior:{labels:priorLabels,timeline:[]}})
+  assert.deepEqual(asked,[30,5])
+  for (let i=5;i<15;i++) assert.equal(result.labels[String(i)],"早茶")
+  for (let i=40;i<50;i++) assert.equal(result.labels[String(i)],"聚餐")
+  assert.equal(result.labels["0"],"夜宵")
+  assert.equal(result.labels["52"],"夜宵")
 })
 
 test("成员卡增量跳过不受影响的成员",async()=>{
