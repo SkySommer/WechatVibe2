@@ -72,6 +72,24 @@ test("话题批次保留五条前文，重启和后续追加均跳过已分类�
   assert.equal(updated.events[0].ids.length,55)
 })
 
+test("向后扩展时间窗时复用已分析的尾部标签",async()=>{
+  const {analyze}=await topics
+  const messages=(await worker).prepare(rows,[]).messages
+  const priorLabels={}
+  for (let i=40;i<55;i++) priorLabels[String(i)]="聚餐"
+  let asked=0
+  const ctx={progress(){},messages,async ask(key,instruction,data){
+    asked++
+    const fresh=data.消息.map(m=>m.编号)
+    return {topics:[{name:"夜宵",ids:fresh}],events:[]}
+  }}
+  const result=await analyze({...ctx,prior:{labels:priorLabels,timeline:[]}})
+  assert.equal(asked,1)
+  assert.equal(result.labels["0"],"夜宵")
+  assert.equal(result.labels["39"],"夜宵")
+  for (let i=40;i<55;i++) assert.equal(result.labels[String(i)],"聚餐")
+})
+
 test("成员卡增量跳过不受影响的成员",async()=>{
   const {analyze}=await roles
   const {prepare}=await worker

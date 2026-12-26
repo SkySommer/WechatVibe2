@@ -66,13 +66,27 @@ export async function analyze(ctx) {
     times.set(m.id,m.time);
     cursor++;
   }
+  // A window that grew OLDER keeps prior labels across its chronological tail.
+  // Reuse them (without leaking future topic names into fresh batches' context)
+  // so widening the date range never re-sends already-analyzed messages.
+  let tail = 0;
+  if (ctx.prior?.labels) {
+    while (tail < ctx.messages.length - cursor) {
+      const m = ctx.messages[ctx.messages.length-1-tail], label = ctx.prior.labels[m.id];
+      if (typeof label !== "string") break;
+      labels[m.id] = label;
+      times.set(m.id,m.time);
+      tail++;
+    }
+  }
+  const stop = ctx.messages.length - tail;
   for (const e of ctx.prior?.timeline || []) {
     if (e.ids.every(id=>times.has(id))) events.push({...e,ids:[...e.ids]});
   }
   const snapshot = () => ({labels,events:events.filter(e=>e.ids.length>=2),timeline:events});
-  for (let i=cursor; i<ctx.messages.length; i+=size) {
-    ctx.progress("话题语义分类 · "+(1+(i-cursor)/size)+" / "+Math.ceil((ctx.messages.length-cursor)/size));
-    const batch = ctx.messages.slice(i,i+size);
+  for (let i=cursor; i<stop; i+=size) {
+    ctx.progress("话题语义分类 · "+(1+(i-cursor)/size)+" / "+Math.ceil((stop-cursor)/size));
+    const batch = ctx.messages.slice(i,Math.min(i+size,stop));
     const data = {
       已有分类:[...names].slice(-24), 近期事件:events.slice(-6).map(e=>e.title),
       前文:ctx.messages.slice(Math.max(i-5,0),i).map(row),
@@ -89,7 +103,7 @@ export async function analyze(ctx) {
         last.summary = (last.summary+" "+event.summary).slice(0,320);
       } else events.push(event);
     }
-    if (i+size<ctx.messages.length) await ctx.checkpoint?.(snapshot());
+    if (i+size<stop) await ctx.checkpoint?.(snapshot());
   }
   return snapshot();
 }

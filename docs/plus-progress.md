@@ -139,3 +139,8 @@
 - 设置界面：API 配置区新增「轻量模型（话题等高频批次）」选择（`chatui/index.html` + `chatui/app.js` 的 `syncLightProfileSelect`/`setLightProfile`，变更即写 `/api/model-source/light` 并刷新模型快照）。
 - 四页弹窗（`chatui/plus/index.js`）：新增缓存元信息行（统计有无、已缓存页签、累计 Token、轻量模型标注）与「深度分析」入口（输入指令 → `/api/group-agent` 有界循环 → 渲染回答，可随时结束分析）；controls 同步禁用新控件。
 - 验证：`tests/plus-ui.py` Playwright 全场景通过（修一处 harness 沙箱兼容——host 的轻量模型名改从快照 profiles 解析，不引用未注入的 modelProfiles）；Node 全量 838 项全绿；index/app/resume 语法校验通过；Python 组套件 23 项（含新增 usage 记账 1 项）全过。
+
+### 验收反馈修复（同分支）
+
+- 话题热点：向后扩展时间窗（如 12.16–12.26 已分析后扩到 11.26–12.26）现在复用已分析的尾部标签，仅对新增的更早时段发起批次；尾部话题名不泄漏进新批次的上下文，事件跨窗续接（`chatui/plus/topics.js` + 回归测试）。
+- 深度分析结果增加关闭按钮（902fc5f）。
