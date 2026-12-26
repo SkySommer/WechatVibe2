@@ -72,6 +72,8 @@ export function openPlus(host) {
     const usage = (saved.usage || []).reduce((sum,row)=>({calls:sum.calls+row.calls,
       in:sum.in+row.inputTokens, out:sum.out+row.outputTokens}), {calls:0,in:0,out:0});
     const tokens = usage.calls ? ` · 用量：入 ${compact(usage.in)} / 出 ${compact(usage.out)}（${usage.calls} 次）` : "";
+    meta.title = (saved.usage || []).map(row =>
+      `${row.feature}：入 ${compact(row.inputTokens)} / 出 ${compact(row.outputTokens)} ×${row.calls}`).join("；");
     const light = host.lightModel ? ` · 话题批次：轻量模型「${host.lightModel}」` : "";
     meta.textContent = `缓存：统计${saved.stats ? "✓" : "✗"} · ${cached}${tokens}${light}`;
   }

@@ -230,6 +230,9 @@ class GroupSharedLayerTests(unittest.TestCase):
                                          "versions": {}})["usage"]
         self.assertEqual(totals, [{"sourceId": active, "feature": "network", "calls": 1,
                                    "inputTokens": 100, "outputTokens": 20}])
+        source = {item["sourceId"]: item for item in self.backend.analysis_cache_status()["sources"]}[active]
+        self.assertGreaterEqual(source["plusCount"], 1)
+        self.assertEqual((source["usageCalls"], source["usageIn"], source["usageOut"]), (1, 100, 20))
         store = self.backend._scoped_identity()[2]
         store.group_usage_add(self.source.account, "g@chatroom", active, "topics-v1",
                               {"prompt_tokens": 50, "completion_tokens": 5})

@@ -90,6 +90,26 @@ test("向后扩展时间窗时复用已分析的尾部标签",async()=>{
   for (let i=40;i<55;i++) assert.equal(result.labels[String(i)],"聚餐")
 })
 
+test("任意重叠范围复用：洞状历史与尾部并存",async()=>{
+  const {analyze}=await topics
+  const messages=(await worker).prepare(rows,[]).messages
+  const priorLabels={}
+  for (let i=5;i<15;i++) priorLabels[String(i)]="早茶"
+  for (let i=40;i<50;i++) priorLabels[String(i)]="聚餐"
+  const asked=[]
+  const ctx={progress(){},messages,async ask(key,instruction,data){
+    asked.push(data.消息.length)
+    const fresh=data.消息.map(m=>m.编号)
+    return {topics:[{name:"夜宵",ids:fresh}],events:[]}
+  }}
+  const result=await analyze({...ctx,prior:{labels:priorLabels,timeline:[]}})
+  assert.deepEqual(asked,[30,5])
+  for (let i=5;i<15;i++) assert.equal(result.labels[String(i)],"早茶")
+  for (let i=40;i<50;i++) assert.equal(result.labels[String(i)],"聚餐")
+  assert.equal(result.labels["0"],"夜宵")
+  assert.equal(result.labels["52"],"夜宵")
+})
+
 test("成员卡增量跳过不受影响的成员",async()=>{
   const {analyze}=await roles
   const {prepare}=await worker

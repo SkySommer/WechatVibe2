@@ -828,6 +828,9 @@ class ResultStore:
                                            (account,) * len(portrait_parts)).fetchone()[0]
             sources = [{"sourceId": LOCAL_SOURCE_ID, "kind": "local", "label": "本地 Laya",
                         "messageCount": local_messages, "portraitCount": local_portraits,
+                        "plusCount": conn.execute("SELECT COUNT(*) FROM group_plus_v1 "
+                                                  "WHERE account=? AND source_id=?",
+                                                  (account, LOCAL_SOURCE_ID + ":plus")).fetchone()[0],
                         "suspended": conn.execute("SELECT 1 FROM analysis_cache_suspended_v1 "
                                                   "WHERE account=? AND source_id=?",
                                                   (account, LOCAL_SOURCE_ID)).fetchone() is not None}]
@@ -853,10 +856,18 @@ class ResultStore:
                 suspended = conn.execute("SELECT 1 FROM analysis_cache_suspended_v1 "
                                          "WHERE account=? AND source_id=?",
                                          (account, source_id)).fetchone() is not None
+                plus = conn.execute("SELECT COUNT(*) FROM group_plus_v1 WHERE account=? AND "
+                                    "source_id LIKE ?", (account, source_id + ":%")).fetchone()[0]
+                usage = conn.execute("SELECT COALESCE(SUM(calls),0),COALESCE(SUM(input_tokens),0),"
+                                     "COALESCE(SUM(output_tokens),0) FROM group_usage_v1 "
+                                     "WHERE account=? AND (source_id LIKE ? OR source_id=?)",
+                                     (account, source_id + ":%", source_id)).fetchone()
                 sources.append({"sourceId": source_id, "kind": "api",
                                 "label": meta[1] if meta else "旧 API 来源",
                                 **({"protocol": meta[0]} if meta else {}),
                                 "messageCount": insights, "portraitCount": portraits, "guidanceCount": guidance,
+                                "plusCount": plus, "usageCalls": usage[0],
+                                "usageIn": usage[1], "usageOut": usage[2],
                                 "suspended": suspended})
         return sources
 

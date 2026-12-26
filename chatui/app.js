@@ -6107,6 +6107,8 @@ let analysisCacheRequest = 0;
 let analysisCacheBusy = false;
 let pendingAnalysisCacheClear = null;
 function renderAnalysisCache(data) {
+  const compactUsage = value => value >= 1000000 ? (value/1000000).toFixed(1)+"M" :
+    value >= 1000 ? (value/1000).toFixed(1)+"k" : String(value||0);
   const list = byId("analysisCacheList");
   list.replaceChildren();
   if (!data.sources.length) status(list, "暂无分析缓存");
@@ -6124,7 +6126,10 @@ function renderAnalysisCache(data) {
     const main = element("div", "analysis-cache-card-main");
     const label = source.kind === "local" ? "本地 Laya" : source.label || "API 模型";
     const title = element("strong", "", label);
-    const count = element("span", "", `消息分析 ${source.messageCount} · 画像 ${source.portraitCount}${source.suspended ? " · 已暂停" : ""}`);
+    const count = element("span", "", `消息分析 ${source.messageCount} · 画像 ${source.portraitCount}` +
+      (source.plusCount ? ` · 四页 ${source.plusCount}` : "") +
+      (source.usageCalls ? ` · 入${compactUsage(source.usageIn)}/出${compactUsage(source.usageOut)}` : "") +
+      (source.suspended ? " · 已暂停" : ""));
     main.append(title, count);
     const clear = element("button", "settings-danger-btn", "清除");
     clear.type = "button";
