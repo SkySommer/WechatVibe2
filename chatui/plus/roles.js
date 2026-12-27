@@ -106,17 +106,42 @@ export async function analyze(ctx) {
     result.push(card);
     return false;
   });
+  const cardValid = card => card && clean(card.title) && Array.isArray(card.tags) &&
+    card.tags.filter(t=>clean(t)).length>=3 && clean(card.position) &&
+    clean(card.review) && clean(card.style) && clean(card.role);
+  const askCards = async (group,groupSamples) => {
+    const response = await ctx.ask("roles",rolePrompt,group.map((p,index) => ({
+      index, ...p.info, 样本:groupSamples[index].map(m => stripMentions(m.text || "").slice(0,120))
+    })));
+    const cards = group.map((p,index) => {
+      const card = response?.cards?.find?.(c => Number(c?.index) === index);
+      return cardValid(card) ? card : null;
+    });
+    if (cards.some(card => !card)) throw Error("人物卡片格式不完整，请重试");
+    return cards;
+  };
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("分析群内角色 "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
     const samples = batch.map(p => sample(p.lines.filter(m => stripMentions(m.text || "").trim()),10));
-    const response = await ctx.ask("roles",rolePrompt,batch.map((p,index) => ({
-      index, ...p.info, 样本:samples[index].map(m => stripMentions(m.text).slice(0,120))
-    })));
+    let cards;
+    try {
+      cards = await askCards(batch,samples);
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      // One malformed card used to sink the whole batch of five: re-ask each
+      // member alone so a single bad card costs only its own slot.
+      cards = [];
+      for (const [index,p] of batch.entries()) {
+        cards[index] = await askCards([p],[samples[index]]).then(single=>single[0])
+          .catch(error => { if (ctx.signal?.aborted || error?.name==="AbortError") throw error; return null; });
+      }
+    }
     batch.forEach((p,index) => {
-      const card = response?.cards?.find?.(c => Number(c?.index) === index);
-      if (!clean(card?.title) || !Array.isArray(card.tags) || card.tags.filter(t=>clean(t)).length<3 ||
-          !clean(card.position) || !clean(card.review) || !clean(card.style) || !clean(card.role)) throw Error("人物卡片格式不完整，请重试");
+      const card = cards[index];
+      // A member whose card is still malformed after the single retry is
+      // skipped instead of failing everyone; 重新分析 can fill it in later.
+      if (!card) return;
       const pick = typeof card.quote === "number" ? card.quote :
         typeof card.quote === "string" && /^\s*\d+\s*$/.test(card.quote) ? Number(card.quote) : null;
       const quote = pick !== null && samples[index][pick];
@@ -126,6 +151,7 @@ export async function analyze(ctx) {
     });
     if (i+5<eligible.length) await ctx.checkpoint?.({cards:result});
   }
+  if (!result.length) throw Error("人物卡片格式不完整，请重试");
   return {cards:result};
 }
 

@@ -78,6 +78,19 @@ class MentionRenderTests(unittest.TestCase):
         other = source._render_row(db, "g@chatroom", (image_row, "db", {2: "wxid_b"}), {}, "me")
         self.assertEqual(other["mentions"], [])
 
+    def test_render_row_strips_confirmed_custom_sender_prefix(self):
+        source = WeChatSource(factory=lambda: None, classifier=classify)
+        db = SimpleNamespace(account="synthetic", _msg_type_name=lambda _: "文本")
+        # 自定义微信号（无 wxid_ 标记）作为聚合同步前缀：等于本消息发送者才剥离。
+        row = (1, 1, 2, 123, "wyz976711833:重置了摆姆的", None, 3, 4)
+        message = source._render_row(db, "g@chatroom", (row, "db", {2: "wyz976711833"}), {}, "me")
+        self.assertEqual(message["text"], "重置了摆姆的")
+        # 他人 ID 前缀不是本消息发送者的标识，属于真实内容。
+        other = source._render_row(db, "g@chatroom",
+                                   ((2, 1, 2, 124, "tbono1:哈哈这条是我的", None, 5, 6),
+                                    "db", {2: "wyz976711833"}), {}, "me")
+        self.assertEqual(other["text"], "tbono1:哈哈这条是我的")
+
 
 class MentionStoreTests(unittest.TestCase):
     def setUp(self):
@@ -140,6 +153,25 @@ class MentionStoreTests(unittest.TestCase):
         self.assertEqual(by_id["m4"]["text"], "群里聊到 wxid_mid 是正常内容")
         self.assertTrue(legacy.with_suffix(".pre-mentions.sqlite3").exists())
         self.assertTrue(legacy.with_suffix(".pre-mentions.sqlite3").stat().st_size > 0)
+
+    def test_repair_pass_covers_already_migrated_store_with_custom_ids(self):
+        """已带 mentions 列但 user_version=0 的库（上一版迁移产物）升级时补跑自定义 ID 前缀修复。"""
+        upgraded = self.path.with_name("upgraded.sqlite3")
+        store = ResultStore(upgraded)
+        store.group_messages_put("a", "g@chatroom", [
+            {"id": "m1", "_sort": [1, "0.db", 1], "senderId": "tbono1", "senderName": "宝",
+             "kind": "text", "type": "文本", "text": "tbono1:今天天气不错", "time": 1000},
+            {"id": "m2", "_sort": [2, "0.db", 2], "senderId": "wxid_b", "senderName": "李四",
+             "kind": "text", "type": "文本", "text": "别人的 tbono1: 前缀是内容", "time": 2000}])
+        with store.connect() as conn:
+            conn.execute("PRAGMA user_version=0")
+        reopened = ResultStore(upgraded)
+        page = reopened.group_messages_window("a", "g@chatroom", [0, 10 ** 12])[0]
+        by_id = {m["id"]: m for m in page}
+        self.assertEqual(by_id["m1"]["text"], "今天天气不错")
+        self.assertEqual(by_id["m2"]["text"], "别人的 tbono1: 前缀是内容")
+        with reopened.connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
 
     def test_legacy_repair_single_polluted_message_contract(self):
         """合成旧缓存副本：一条消息同时含错误 ID 与 @昵称，修复后各验收点成立。"""

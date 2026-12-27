@@ -154,40 +154,49 @@ class ResultStore:
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
             table_present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "group_messages_v1" in table_present and "mentions" not in {
-                    row[1] for row in conn.execute("PRAGMA table_info(group_messages_v1)")}:
-                # Additive mentions migration: the original body is never rewritten,
-                # only the separate addressed-name list is backfilled. Historical rows
-                # whose text starts with a confirmed sender identifier (old appmsg
-                # titles kept the wxid prefix) are repaired with the same anchored
-                # rule the parser uses — mid-text identifiers are real content and
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                # Additive standardization migration (runs once, versioned via
+                # PRAGMA user_version so stores already carrying the mentions
+                # column still pick up later repair passes). The separate
+                # addressed-name list is backfilled; historical bodies are only
+                # rewritten where the prefix is a CONFIRMED sender identifier —
+                # the wxid/@chatroom machine convention, or an exact match of
+                # the row's own resolved sender id (custom WeChat ids carry no
+                # wxid_ marker). Mid-text identifiers are real content and are
                 # never touched.
                 self._backup_before_migration()
-                conn.execute("ALTER TABLE group_messages_v1 ADD COLUMN mentions TEXT")
-                backfill = conn.execute(
-                    "SELECT rowid,text FROM group_messages_v1 WHERE text LIKE '%@%'").fetchall()
-                conn.executemany(
-                    "UPDATE group_messages_v1 SET mentions=? WHERE rowid=?",
-                    [(json.dumps(mention_names(text), ensure_ascii=False) if text else "[]", rowid)
-                     for rowid, text in backfill])
-                polluted = conn.execute(
-                    "SELECT rowid,text,type,sender_id,time,reply_to FROM group_messages_v1 "
-                    "WHERE text LIKE 'wxid\\_%' ESCAPE '\\' OR text LIKE '%@chatroom:%'").fetchall()
-                repairs = []
-                for rowid, text, type_, sender, when, reply in polluted:
-                    cleaned = IDENTIFIER_PREFIX_RE.sub("", text, count=1).strip()
-                    if cleaned == text:
-                        continue
-                    fingerprint = [cleaned, type_, sender, int(when or 0), str(reply or "")]
-                    digest = hashlib.sha256(
-                        json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
-                    repairs.append((cleaned, digest, rowid))
-                if repairs:
-                    conn.executemany("UPDATE group_messages_v1 SET text=?,content_hash=? WHERE rowid=?",
-                                     repairs)
-                    if self.fts_enabled:
-                        conn.executemany("UPDATE group_messages_fts SET body=? WHERE rowid=?",
-                                         [(" ".join(cleaned), rowid) for cleaned, _d, rowid in repairs])
+                if "group_messages_v1" in table_present:
+                    if "mentions" not in {row[1] for row in conn.execute("PRAGMA table_info(group_messages_v1)")}:
+                        conn.execute("ALTER TABLE group_messages_v1 ADD COLUMN mentions TEXT")
+                    backfill = conn.execute(
+                        "SELECT rowid,text FROM group_messages_v1 WHERE text LIKE '%@%'").fetchall()
+                    conn.executemany(
+                        "UPDATE group_messages_v1 SET mentions=? WHERE rowid=?",
+                        [(json.dumps(mention_names(text), ensure_ascii=False) if text else "[]", rowid)
+                         for rowid, text in backfill])
+                    polluted = conn.execute(
+                        "SELECT rowid,text,type,sender_id,time,reply_to FROM group_messages_v1 "
+                        "WHERE text LIKE 'wxid\\_%' ESCAPE '\\' OR text LIKE '%@chatroom:%' OR "
+                        "(sender_id!='' AND length(text)>length(sender_id)+1 AND "
+                        "substr(text,1,length(sender_id)+1)=sender_id||':')").fetchall()
+                    repairs = []
+                    for rowid, text, type_, sender, when, reply in polluted:
+                        cleaned = IDENTIFIER_PREFIX_RE.sub("", text, count=1).strip()
+                        if sender and cleaned.startswith(sender + ":"):
+                            cleaned = cleaned[len(sender) + 1:].lstrip()
+                        if cleaned == text:
+                            continue
+                        fingerprint = [cleaned, type_, sender, int(when or 0), str(reply or "")]
+                        digest = hashlib.sha256(
+                            json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+                        repairs.append((cleaned, digest, rowid))
+                    if repairs:
+                        conn.executemany("UPDATE group_messages_v1 SET text=?,content_hash=? WHERE rowid=?",
+                                         repairs)
+                        if self.fts_enabled:
+                            conn.executemany("UPDATE group_messages_fts SET body=? WHERE rowid=?",
+                                             [(" ".join(cleaned), rowid) for cleaned, _d, rowid in repairs])
+                conn.execute("PRAGMA user_version=1")
             if "group_messages_fts" in table_present:
                 self.fts_enabled = True
             else:

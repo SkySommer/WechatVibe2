@@ -721,6 +721,12 @@ class WeChatSource:
         sender = senders.get(int(sender_id or 0), "")
         if not sender and not user.endswith("@chatroom"):
             sender = user
+        if kind == "text" and sender and text.startswith(f"{sender}:"):
+            # Aggregated-sync bodies repeat the resolved sender id as a prefix.
+            # Custom WeChat ids (no wxid_ marker) escape the classify regex, so
+            # this strip keys on the confirmed sender — only an exact match is
+            # a sender marker; any other "word:" prefix stays real content.
+            text = text[len(sender) + 1:].lstrip()
         reply = None
         if isinstance(xml, str):
             try:
