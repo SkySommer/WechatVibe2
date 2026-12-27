@@ -20,7 +20,7 @@ from backend_contracts import (
     FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
     empty_api_portrait, valid_api_portrait,
 )
-from mention_text import mention_names
+from mention_text import IDENTIFIER_PREFIX_RE, mention_names
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
 from profile_signals import keyword_counts
@@ -157,7 +157,11 @@ class ResultStore:
             if "group_messages_v1" in table_present and "mentions" not in {
                     row[1] for row in conn.execute("PRAGMA table_info(group_messages_v1)")}:
                 # Additive mentions migration: the original body is never rewritten,
-                # only the separate addressed-name list is backfilled.
+                # only the separate addressed-name list is backfilled. Historical rows
+                # whose text starts with a confirmed sender identifier (old appmsg
+                # titles kept the wxid prefix) are repaired with the same anchored
+                # rule the parser uses — mid-text identifiers are real content and
+                # never touched.
                 self._backup_before_migration()
                 conn.execute("ALTER TABLE group_messages_v1 ADD COLUMN mentions TEXT")
                 backfill = conn.execute(
@@ -166,6 +170,24 @@ class ResultStore:
                     "UPDATE group_messages_v1 SET mentions=? WHERE rowid=?",
                     [(json.dumps(mention_names(text), ensure_ascii=False) if text else "[]", rowid)
                      for rowid, text in backfill])
+                polluted = conn.execute(
+                    "SELECT rowid,text,type,sender_id,time,reply_to FROM group_messages_v1 "
+                    "WHERE text LIKE 'wxid\\_%' ESCAPE '\\' OR text LIKE '%@chatroom:%'").fetchall()
+                repairs = []
+                for rowid, text, type_, sender, when, reply in polluted:
+                    cleaned = IDENTIFIER_PREFIX_RE.sub("", text, count=1).strip()
+                    if cleaned == text:
+                        continue
+                    fingerprint = [cleaned, type_, sender, int(when or 0), str(reply or "")]
+                    digest = hashlib.sha256(
+                        json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+                    repairs.append((cleaned, digest, rowid))
+                if repairs:
+                    conn.executemany("UPDATE group_messages_v1 SET text=?,content_hash=? WHERE rowid=?",
+                                     repairs)
+                    if self.fts_enabled:
+                        conn.executemany("UPDATE group_messages_fts SET body=? WHERE rowid=?",
+                                         [(" ".join(cleaned), rowid) for cleaned, _d, rowid in repairs])
             if "group_messages_fts" in table_present:
                 self.fts_enabled = True
             else:
