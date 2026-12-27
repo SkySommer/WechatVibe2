@@ -125,13 +125,54 @@ class MentionStoreTests(unittest.TestCase):
                      "'wxid_a','张三','text','文本',?,1,NULL,'h')", (f"@李四{AT}开会啦",))
         conn.execute("INSERT INTO group_messages_v1 VALUES ('a','g@chatroom','m2',2,'0.db',2,"
                      "'wxid_b','李四','text','文本','普通消息',2,NULL,'h')")
+        conn.execute("INSERT INTO group_messages_v1 VALUES ('a','g@chatroom','m3',3,'0.db',3,"
+                     "'wxid_b','李四','other','文件','wxid_ref: 转发说明',3,NULL,'h')")
+        conn.execute("INSERT INTO group_messages_v1 VALUES ('a','g@chatroom','m4',4,'0.db',4,"
+                     "'wxid_b','李四','text','文本','群里聊到 wxid_mid 是正常内容',4,NULL,'h')")
         conn.commit()
         conn.close()
         store = ResultStore(legacy)
         page = store.group_messages_window("a", "g@chatroom", [0, 10 ** 12])[0]
-        self.assertEqual([m["mentions"] for m in page], [["李四"], []])
+        self.assertEqual([m["mentions"] for m in page], [["李四"], [], [], []])
+        by_id = {m["id"]: m for m in page}
+        # Confirmed leading identifiers are repaired; mid-text ones are real content.
+        self.assertEqual(by_id["m3"]["text"], "转发说明")
+        self.assertEqual(by_id["m4"]["text"], "群里聊到 wxid_mid 是正常内容")
         self.assertTrue(legacy.with_suffix(".pre-mentions.sqlite3").exists())
         self.assertTrue(legacy.with_suffix(".pre-mentions.sqlite3").stat().st_size > 0)
+
+    def test_legacy_repair_single_polluted_message_contract(self):
+        """合成旧缓存副本：一条消息同时含错误 ID 与 @昵称，修复后各验收点成立。"""
+        legacy = self.path.with_name("acceptance.sqlite3")
+        conn = sqlite3.connect(legacy)
+        conn.execute("CREATE TABLE group_messages_v1 (account TEXT NOT NULL, session TEXT NOT NULL, "
+                     "id TEXT NOT NULL, sort_seq INTEGER NOT NULL, shard TEXT NOT NULL, local_id INTEGER NOT NULL, "
+                     "sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, "
+                     "type TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, reply_to TEXT, "
+                     "content_hash TEXT NOT NULL, PRIMARY KEY(account,session,id))")
+        polluted = f"wxid_ref: @李四{AT}今晚打游戏吗"
+        conn.execute("INSERT INTO group_messages_v1 VALUES ('a','g@chatroom','m1',1,'0.db',1,"
+                     "'wxid_a','张三','text','文本',?,1,NULL,'old-hash')", (polluted,))
+        conn.execute("INSERT INTO group_messages_v1 VALUES ('a','g@chatroom','m2',2,'0.db',2,"
+                     "'wxid_b','李四','text','文本','普通消息不受影响',2,NULL,'h2')")
+        conn.commit()
+        conn.close()
+        store = ResultStore(legacy)
+        with store.connect() as check:
+            row = check.execute("SELECT id,text,mentions FROM group_messages_v1 "
+                                "WHERE session='g@chatroom' AND id='m1'").fetchone()
+        # 原消息 ID 不变；正文剥离错误 ID 前缀，@昵称保留在展示正文且进入 mentions。
+        self.assertEqual(row[0], "m1")
+        self.assertEqual(row[1], f"@李四{AT}今晚打游戏吗")
+        self.assertEqual(store._mentions_list(row[2]), ["李四"])
+        # 旧错误 ID 正文不再被搜索命中；真实聊天内容仍可检索。
+        self.assertEqual(store.group_messages_search("a", "g@chatroom", "wxid_ref"), [])
+        self.assertEqual([hit["id"] for hit in store.group_messages_search("a", "g@chatroom", "今晚")], ["m1"])
+        # 其他消息缓存不失效：正文与指纹原样保留。
+        with store.connect() as check:
+            other = check.execute("SELECT text,content_hash FROM group_messages_v1 "
+                                  "WHERE session='g@chatroom' AND id='m2'").fetchone()
+        self.assertEqual(other, ("普通消息不受影响", "h2"))
 
 
 class MentionAnalysisTests(unittest.TestCase):

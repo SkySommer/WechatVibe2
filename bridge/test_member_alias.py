@@ -1,6 +1,7 @@
 """Manual member alias mapping: persistence, isolation, and report-name overrides."""
 import json
 import unittest
+from unittest.mock import Mock
 
 import group_snapshots
 import test_api_insights
@@ -50,6 +51,26 @@ class MemberAliasTests(unittest.TestCase):
             backend.member_alias_list({"account": account, "user": "g@chatroom", "extra": 1})
         with self.assertRaises(ValueError):
             backend.member_alias_save({"account": account, "user": "g@chatroom", "entries": "x"})
+
+    def test_report_name_change_never_invokes_model_and_repair_refreshes_only_its_batch(self):
+        """仅改报告显示昵称 → 模型请求 0 次；正文修复只刷新受影响批次，其他缓存不失效。"""
+        generate = self.analyzer.model_generate = Mock(return_value={"text": '{"summary":"合成"}'})
+        account = self.source.account
+        body = dict(account=account, user="g@chatroom", key="network", instruction="总结",
+                    data=["材料"], approved=True, sourceId=self.activate()["sourceId"])
+        from group_plus import analyze
+        analyze(self.backend, body)
+        self.assertEqual(generate.call_count, 1)
+        # 仅修改报告展示昵称：缓存身份与别名无关 → 模型请求次数必须为 0。
+        self.backend._scoped_identity()[2].member_alias_save(
+            account, "g@chatroom", [{"id": "wxid_a", "reportName": "xt"}])
+        analyze(self.backend, body)
+        self.assertEqual(generate.call_count, 1)
+        # 受影响批次（修复后的正文）→ 局部刷新一次；未受影响批次继续命中缓存。
+        analyze(self.backend, dict(body, data=["修复后的正文材料"]))
+        self.assertEqual(generate.call_count, 2)
+        analyze(self.backend, body)
+        self.assertEqual(generate.call_count, 2)
 
     def test_group_profiles_apply_manual_report_names(self):
         store = self.backend._scoped_identity()[2]
