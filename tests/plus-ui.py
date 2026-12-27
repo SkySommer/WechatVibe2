@@ -161,6 +161,21 @@ with sync_playwright() as p:
     page.click("[data-load]")
     page.get_by_text("该时段暂无记录",exact=False).wait_for()
     assert page.locator(".wp-ai").is_disabled()
+    # 成员昵称映射回归：操作按钮真实入 DOM、搜索过滤、服务端拒绝不崩、输入不被分析任务禁用。
+    page.click(".wp-alias")
+    page.wait_for_selector(".wp-alias-row")
+    assert "[object" not in page.inner_text(".wp-alias-view")
+    assert page.locator(".wp-alias-actions button").count() == 3
+    page.fill(".wp-alias-search", "小明")
+    assert page.locator(".wp-alias-row").count() == 1
+    page.fill(".wp-alias-search", "")
+    page.locator(".wp-alias-row").first.locator("input").first.fill("侠姐")
+    page.click(".wp-alias-save")
+    page.get_by_text("保存失败",exact=False).wait_for()
+    page.locator(".wp-alias-row").first.locator(".wp-alias-reset").click()
+    assert page.locator(".wp-alias-row").first.locator("input").first.input_value() == ""
+    page.locator(".wp-alias-view .wp-agent-close").click()
+    page.wait_for_selector(".wp-alias-view",state="hidden")
     # Closing the dialog must stop the owned task even after the visible chat moved away.
     page.evaluate("chatState.currentUser='other@chatroom'")
     page.click("[data-x]")

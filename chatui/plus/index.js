@@ -60,7 +60,10 @@ export function openPlus(host) {
   const ready = () => progress("分析完成 · "+range+" · "+ctx.messages.length+" 条消息 · "+ctx.members.length+" 位成员"+
     (ctx.messages.length ? (records[slot()]?.partial ? " · 本页有未完成批次，可继续分析" : "") : " · 该时段暂无记录"));
   function controls() {
-    for (const control of dialog.querySelectorAll("input,select,nav button,[data-load]")) control.disabled = !!task || stopping;
+    // Task state only governs the analysis tools; the alias manager keeps its
+    // own inputs editable while batches run.
+    for (const control of dialog.querySelectorAll("nav button,[data-load]")) control.disabled = !!task || stopping;
+    for (const control of get(".wp-tools").querySelectorAll("input,select")) control.disabled = !!task || stopping;
     ai.disabled = force.disabled = agent.disabled = sum.disabled = !!task || stopping || !ctx?.messages.length;
     agentQ.disabled = !!task || stopping;
     stop.hidden = !task && !host.requested?.() && !stopping;
@@ -340,7 +343,7 @@ export function openPlus(host) {
     const draft = aliasDraft.get(member.id) || {};
     const row = el("div","wp-alias-row"+(configured || draft.atName || draft.chatName || draft.reportName ? " configured" : ""));
     row.dataset.id = member.id;
-    row.append(el("span","wp-alias-name",(member.name || member.id) + (configured ? " ·已配置" : "")));
+    row.append(el("span","wp-alias-name",(member.name || member.id)));
     for (const [key,label] of aliasFields) {
       const field = el("label","wp-alias-field",label);
       const input = document.createElement("input");
@@ -434,11 +437,13 @@ export function openPlus(host) {
     const close = el("button","wp-agent-close","返回分析");
     close.type = "button";
     close.onclick = () => { aliasView.hidden = true; };
+    const actions = el("div","wp-alias-actions");
+    actions.append(applyBatch, save, exportBtn);
     aliasView.replaceChildren(
       el("p","wp-alias-head","成员昵称映射：以微信成员唯一ID为主键，三个名称统一到同一成员。群@昵称与聊天显示名用于 @识别和身份匹配，报告显示名用于四页与画像展示；留空使用默认名称。"),
       search, rows,
       el("p","wp-alias-head","批量配置（可选）"), batch,
-      el("div","wp-alias-actions",applyBatch, save, exportBtn), close);
+      actions, close);
     aliasView.hidden = false;
     render();
   }
