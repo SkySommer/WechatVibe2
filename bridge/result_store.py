@@ -20,6 +20,7 @@ from backend_contracts import (
     FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
     empty_api_portrait, valid_api_portrait,
 )
+from mention_text import mention_names
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
 from profile_signals import keyword_counts
@@ -132,7 +133,7 @@ class ResultStore:
                          "id TEXT NOT NULL, sort_seq INTEGER NOT NULL, shard TEXT NOT NULL, local_id INTEGER NOT NULL, "
                          "sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, "
                          "type TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, reply_to TEXT, "
-                         "content_hash TEXT NOT NULL, PRIMARY KEY(account,session,id))")
+                         "content_hash TEXT NOT NULL, mentions TEXT, PRIMARY KEY(account,session,id))")
             conn.execute("CREATE INDEX IF NOT EXISTS group_messages_order_v1 ON group_messages_v1 "
                          "(account,session,sort_seq DESC,shard DESC,local_id DESC)")
             conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
@@ -147,6 +148,18 @@ class ResultStore:
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
             table_present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "group_messages_v1" in table_present and "mentions" not in {
+                    row[1] for row in conn.execute("PRAGMA table_info(group_messages_v1)")}:
+                # Additive mentions migration: the original body is never rewritten,
+                # only the separate addressed-name list is backfilled.
+                self._backup_before_migration()
+                conn.execute("ALTER TABLE group_messages_v1 ADD COLUMN mentions TEXT")
+                backfill = conn.execute(
+                    "SELECT rowid,text FROM group_messages_v1 WHERE text LIKE '%@%'").fetchall()
+                conn.executemany(
+                    "UPDATE group_messages_v1 SET mentions=? WHERE rowid=?",
+                    [(json.dumps(mention_names(text), ensure_ascii=False) if text else "[]", rowid)
+                     for rowid, text in backfill])
             if "group_messages_fts" in table_present:
                 self.fts_enabled = True
             else:
@@ -272,6 +285,25 @@ class ResultStore:
             conn.commit()
         finally:
             conn.close()
+
+    def _backup_before_migration(self):
+        """One-time whole-database snapshot ahead of the mentions migration.
+
+        Uses the sqlite backup API so WAL content is included; the file copy
+        alone could miss committed-but-not-checkpointed pages.
+        """
+        backup_path = checked_path(self.path).with_suffix(".pre-mentions.sqlite3")
+        if backup_path.exists():
+            return
+        source = sqlite3.connect(str(self.path), timeout=15)
+        try:
+            destination = sqlite3.connect(str(backup_path))
+            try:
+                source.backup(destination)
+            finally:
+                destination.close()
+        finally:
+            source.close()
 
     def items(self, account, user, version, member=None):
         with self.connect() as conn:
@@ -878,7 +910,26 @@ class ResultStore:
         return self.cipher.loads(row[0]) if row else None
 
     _GROUP_MESSAGE_FIELDS = ("id", "_sort", "senderId", "senderName", "kind", "type",
-                             "text", "time", "replyToUser")
+                             "text", "time", "replyToUser", "mentions")
+
+    @staticmethod
+    def _mentions_json(value):
+        names = value if isinstance(value, list) else []
+        cleaned = []
+        for name in names:
+            if isinstance(name, str) and name.strip():
+                trimmed = str(name).strip()[:80]
+                if trimmed not in cleaned:
+                    cleaned.append(trimmed)
+        return json.dumps(cleaned, ensure_ascii=False)
+
+    @staticmethod
+    def _mentions_list(value):
+        try:
+            names = json.loads(value) if value else []
+        except (TypeError, ValueError):
+            return []
+        return [str(name) for name in names] if isinstance(names, list) else []
 
     def group_messages_put(self, account, session, rows, *, conn=None):
         """Insert standardized rows into the shared message layer.
@@ -898,13 +949,17 @@ class ResultStore:
             fingerprint = [text, str(row.get("type") or ""), str(row.get("senderId") or ""),
                            int(row.get("time") or 0), str(row.get("replyToUser") or "")]
             digest = hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+            mentions = self._mentions_json(row.get("mentions") if row.get("mentions") is not None
+                                           else mention_names(text))
             cursor = conn.execute(
-                "INSERT OR IGNORE INTO group_messages_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO group_messages_v1 (account,session,id,sort_seq,shard,local_id,"
+                "sender_id,sender_name,kind,type,text,time,reply_to,content_hash,mentions) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (account, session, row["id"], int(sort[0] if len(sort) > 0 and sort[0] else 0),
                  str(sort[1]) if len(sort) > 1 else "", int(sort[2]) if len(sort) > 2 and sort[2] else 0,
                  str(row.get("senderId") or ""), str(row.get("senderName") or ""),
                  str(row.get("kind") or "other"), str(row.get("type") or ""), text,
-                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest))
+                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest, mentions))
             if cursor.rowcount and self.fts_enabled:
                 conn.execute("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
                              (cursor.lastrowid, " ".join(text)))
@@ -917,7 +972,7 @@ class ResultStore:
         rows = []
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to "
+                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to,mentions "
                 "FROM group_messages_v1 WHERE account=? AND session=? AND time>=? AND time<=? "
                 "ORDER BY sort_seq,shard,local_id",
                 (account, session, int(bounds[0]), int(bounds[1]))).fetchall()
@@ -928,6 +983,7 @@ class ResultStore:
                        "type": row[7], "text": row[8], "time": row[9]}
             if row[10]:
                 message["replyToUser"] = row[10]
+            message["mentions"] = self._mentions_list(row[11]) if len(row) > 11 else []
             messages.append(message)
         chunks = [messages[start:start + page_size] for start in range(0, len(messages), page_size)]
         return chunks[::-1]
@@ -981,12 +1037,15 @@ class ResultStore:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT m.id,m.sort_seq,m.shard,m.local_id,m.sender_id,m.sender_name,m.kind,"
-                "m.type,m.text,m.time,m.reply_to " + joined +
+                "m.type,m.text,m.time,m.reply_to,m.mentions " + joined +
                 " WHERE " + " AND ".join(filters) + " ORDER BY m.sort_seq DESC LIMIT ?",
                 params).fetchall()
         return [{"id": row[0], "_sort": [row[1], row[2], row[3]], "senderId": row[4],
                  "senderName": row[5], "kind": row[6], "type": row[7], "text": row[8],
-                 "time": row[9], **({"replyToUser": row[10]} if row[10] else {})} for row in rows]
+                 "time": row[9],
+                 **({"replyToUser": row[10]} if row[10] else {}),
+                 "mentions": self._mentions_list(row[11]) if len(row) > 11 else []}
+                for row in rows]
 
     def group_member_aggregates(self, account, session, bounds=None, limit=500):
         """SQL-side per-member preprocessing: counts, kinds, first/last, hour histogram."""

@@ -1,5 +1,7 @@
 /** Pack consecutive messages into one model state without dropping target text. */
 
+import { stripMentionTokens } from "../mention-text";
+
 export const MESSAGE_BATCH_VERSION = "message-batch-v1";
 
 export interface BatchMessage {
@@ -150,7 +152,7 @@ export function packMessageBatch(
       if (count < remaining.length) break;
     }
     if (consumed.length === 0) return null;
-    const targetSegments = segments.filter(segment => segment.target && segment.text.trim());
+    const targetSegments = segments.filter(segment => segment.target && stripMentionTokens(segment.text).trim());
     const sides = new Set(targetSegments.map(segment => segment.side));
     const targetSide = sides.size === 0 ? null : sides.size > 1 ? "mixed" : [...sides][0]!;
     const state = renderState(context, segments);

@@ -1,4 +1,5 @@
 import {compute} from "./network.js";
+import {mentionNames} from "./mentions.js";
 
 export function prepare(rows, roster, prior) {
   const members = new Map([...(prior?.members || []), ...roster].map(m => [m.id,{...m}]));
@@ -12,7 +13,8 @@ export function prepare(rows, roster, prior) {
     const member = members.get(user);
     member.avatar ||= row.senderAvatar;
     messages.push({id:String(row.id), user, text:row.text || "", time:row.time,
-      type:row.type, intent:row.intent, emotion:row.emotion, reply:row.replyToUser, cursor:row.historyCursor, mentions:[]});
+      type:row.type, intent:row.intent, emotion:row.emotion, reply:row.replyToUser, cursor:row.historyCursor,
+      mentions:[]});
   }
   const names = new Map();
   for (const {id,name} of members.values()) {
@@ -34,10 +36,11 @@ export function prepare(rows, roster, prior) {
       if (!members.has(m.reply)) members.set(m.reply,{id:m.reply,name:"被引用成员"});
       active.add(m.reply);
     }
-    // WeChat inserts a special space after an addressed display name.
-    for (const match of m.text.matchAll(/@([^@\n\u2005\u2006]{1,80})(?=[\u2005\u2006])/gu)) {
-      const id = names.get(match[1]);
-      addressed.set(match[1],id || null);
+    // WeChat inserts a special space after an addressed display name; parsing
+    // shares the bridge-side mention_text rules (mentions.js).
+    for (const name of mentionNames(m.text)) {
+      const id = names.get(name);
+      addressed.set(name,id || null);
       if (id && id !== m.user && !m.mentions.includes(id)) {
         m.mentions.push(id);
         active.add(id);

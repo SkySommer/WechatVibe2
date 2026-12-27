@@ -24,6 +24,7 @@ from backend_contracts import (
     PROFILE_METADATA_CACHE_LIMIT, QUOTED_REPLY_TYPE, ROOT, SESSION_PREVIEWS, SYSTEM_NAMES,
 )
 from history_browser import encode_cursor
+from mention_text import mention_names, strip_leading_identifier
 
 # Official accounts, service notifications and fold placeholders carry no conversation
 # worth analysing or listing, so a whole-account sidebar leaves them out. Real contacts,
@@ -666,6 +667,7 @@ class WeChatSource:
             return None
         title = appmsg.find("./title")
         text = "".join(title.itertext()).strip() if title is not None else ""
+        text = strip_leading_identifier(text)
         return text if text and text not in ("[应用消息]", "[消息]", "[图片]", "[表情]") else None
 
     @staticmethod
@@ -732,6 +734,7 @@ class WeChatSource:
                                  {"local_id": local_id, "sort_seq": seq, "server_id": server_id}),
                 "historyCursor": encode_cursor(str(db.account), user, (int(seq), shard, int(local_id))),
                 "side": "self" if sender and sender == own_user else "other", "text": text,
+                "mentions": mention_names(text) if kind == "text" else [],
                 "kind": "text" if kind == "text" else "image" if kind == "image" else "other",
                 "time": timestamp * 1000 if timestamp < 10_000_000_000 else timestamp,
                 **({"replyToUser": reply} if reply and not reply.endswith("@chatroom") else {}),

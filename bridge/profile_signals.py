@@ -5,6 +5,8 @@ import math
 import re
 from collections import Counter
 
+from mention_text import strip_mentions
+
 STYLE_LABELS = {
     "socialEnergy": "表达活力", "humor": "幽默表达", "composure": "情绪平和",
     "initiative": "话题主动", "care": "关怀支持", "affection": "亲近表达",
@@ -66,6 +68,9 @@ def keyword_counts(texts):
         jieba = None
     counts = Counter()
     for text in texts:
+        # Addressed @names are interaction data, not chat content — they never
+        # become a member's word-frequency vocabulary.
+        text = strip_mentions(text)
         tokens = jieba.lcut(text) if jieba else re.findall(r"[\u4e00-\u9fff]+|[A-Za-z]{3,}", text)
         for token in tokens:
             word = token.strip().lower()

@@ -1,4 +1,5 @@
 import {memberKey, avatar, clean, el, quote, sample, stats} from "./roles.js";
+import {stripMentions} from "./mentions.js";
 
 export function awards(people,ctx) {
   const list = [];
@@ -45,7 +46,7 @@ function highlights(messages,people) {
   for (const p of people.slice(0,6)) if (p.phrase) starts.add(messages.indexOf(p.phrase));
   const selected = new Set();
   for (const start of starts) for (let i=Math.max(0,start-1);i<Math.min(messages.length,start+4);i++) {
-    if (messages[i].text?.trim()) selected.add(i);
+    if (stripMentions(messages[i].text || "").trim()) selected.add(i);
   }
   return [...selected].sort((a,b)=>a-b);
 }
@@ -55,7 +56,7 @@ export async function analyze(ctx) {
   if (ctx.messages.length<5 || people.length<2) throw Error("至少需要两人、五条消息才能生成群聊众生相");
   const names = new Map(ctx.members.map(m => [m.id,m.name]));
   const picks = highlights(ctx.messages,people);
-  const sampleLine = m => [names.get(m.user),clean(m.text,90)];
+  const sampleLine = m => [names.get(m.user),clean(stripMentions(m.text || ""),90)];
   const prompt = `用简体中文写群聊众生相（${ctx.style}，350字内），结合话题、接梗、组局、技术支持、互动组合和独有语言文化，末句总结全群。为每个奖项按顺序撰写一句具体生动的善意颁奖词。仅用给出的材料，证据不足就略过，不编造引语、不推断现实关系。经典片段只选样本中的行号，每类至多一条，可选类型：${categories.join("、")}。仅返回 {"article":"文章","speeches":["颁奖词"],"classics":[{"label":"金句","index":0}]}。`;
   ctx.progress("整理颁奖词与群聊记忆");
   const prior = ctx.prior;
@@ -94,7 +95,7 @@ export async function analyze(ctx) {
     ctx.progress("撰写成员短评 "+(i+1)+" / "+remaining.length);
     const batch = remaining.slice(i,i+12);
     const result = await ctx.ask("comments",`按顺序为每人写一句简体中文短评，${ctx.style}，根据具体样本和统计，不虚构，限40字，返回 {"comments":["短评"]}`,
-      batch.map(p=>[p.member.name,p.info.高频词,p.info.互动对象,p.info.话题,clean((p.phrase||p.example).text)]));
+      batch.map(p=>[p.member.name,p.info.高频词,p.info.互动对象,p.info.话题,clean(stripMentions((p.phrase||p.example).text || ""))]));
     if (!Array.isArray(result?.comments) || result.comments.length !== batch.length ||
       result.comments.some(s=>!clean(s))) throw Error("成员短评不完整，请重试");
     batch.forEach((p,j)=>comments.push({id:p.member.id,key:memberKey(p),text:clean(result.comments[j])}));

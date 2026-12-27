@@ -1,4 +1,5 @@
 // Keep all message references local. The model may only choose an index in its sample.
+import {stripMentions} from "./mentions.js";
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 const top = (map, n = 3) => Array.from(map).sort((a,b) => b[1]-a[1]).slice(0,n);
 const words = new Intl.Segmenter("zh", {granularity:"word"});
@@ -33,6 +34,9 @@ async function collect(ctx) {
     const p = people.get(m.user);
     if (!p) continue;
     const date = new Date(m.time), hour = date.getHours(), text = (m.text || "").trim();
+    // Addressed @names are interaction data: statistics and samples run on the
+    // analysis text, so "@张三 " never becomes 口癖/高频词/标志性发言.
+    const analysis = stripMentions(text);
     p.lines.push(m);
     p.days.add(date.toDateString());
     bump(p.hours,hour);
@@ -53,22 +57,22 @@ async function collect(ctx) {
     if (["表情","sticker","emoji","47"].includes(String(m.type)) || /^\[动画表情\]|^\[表情包\]$/.test(text)) {
       p.stickers++; p.sticker = m; continue;
     }
-    if (!text || /^\[.{1,10}\]$/.test(text)) continue;
-    if (/[？?]/.test(text)) p.questions++;
-    if (/[啊啦吧呀哇呢嘛哦哈呗诶哎][！。~？!?]*$/.test(text)) p.particles++;
-    if (text.length <= 24) bump(p.phrases,text);
-    for (const {isWordLike,segment} of words.segment(text.slice(0,400))) {
+    if (!analysis || /^\[.{1,10}\]$/.test(analysis)) continue;
+    if (/[？?]/.test(analysis)) p.questions++;
+    if (/[啊啦吧呀哇呢嘛哦哈呗诶哎][！。~？!?]*$/.test(analysis)) p.particles++;
+    if (analysis.length <= 24) bump(p.phrases,analysis);
+    for (const {isWordLike,segment} of words.segment(analysis.slice(0,400))) {
       if (isWordLike && segment.length > 1) {
         bump(p.terms,segment);
         bump(totals,segment);
       }
     }
-    if (!p.example || (p.example.text.length < Math.min(60,text.length) && text.length <= 80)) p.example = m;
+    if (!p.example || (stripMentions(p.example.text).length < Math.min(60,analysis.length) && analysis.length <= 80)) p.example = m;
   }
   return [...people.values()].filter(p => p.lines.length).map(p => {
     const {id,name,profile} = p.member, node = nodes.get(id);
     const [phrase,times] = top(p.phrases,1)[0] || [];
-    p.phrase = times >= 2 ? p.lines.find(m => m.text.trim() === phrase) : null;
+    p.phrase = times >= 2 ? p.lines.find(m => stripMentions((m.text || "").trim()) === phrase) : null;
     p.times = times || 0;
     const count = p.lines.length;
     const distinctive = new Map();
@@ -105,9 +109,9 @@ export async function analyze(ctx) {
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("分析群内角色 "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
-    const samples = batch.map(p => sample(p.lines.filter(m => m.text?.trim()),10));
+    const samples = batch.map(p => sample(p.lines.filter(m => stripMentions(m.text || "").trim()),10));
     const response = await ctx.ask("roles",rolePrompt,batch.map((p,index) => ({
-      index, ...p.info, 样本:samples[index].map(m => m.text.slice(0,120))
+      index, ...p.info, 样本:samples[index].map(m => stripMentions(m.text).slice(0,120))
     })));
     batch.forEach((p,index) => {
       const card = response?.cards?.find?.(c => Number(c?.index) === index);
