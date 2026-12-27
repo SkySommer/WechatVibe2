@@ -1361,6 +1361,27 @@ class Backend:
             return {"profileId": profile_id, "sourceId": self.active_model_source_id,
                     "revision": self.model_source_revision}
 
+    def member_alias_list(self, request):
+        """Manual member alias mapping for one group chat."""
+        if not isinstance(request, dict) or set(request) != {"account", "user"}:
+            raise ValueError("invalid alias request")
+        account, _workdir, store = self._scoped_identity()
+        if str(request["account"]) != account:
+            raise ValueError("alias account mismatch")
+        return {"aliases": store.member_alias_list(account, str(request["user"]))}
+
+    def member_alias_save(self, request):
+        """Upsert alias fields; empty string values clear back to defaults."""
+        if not isinstance(request, dict) or not isinstance(request.get("entries"), list) \
+                or not isinstance(request.get("account"), str) or not isinstance(request.get("user"), str) \
+                or set(request) != {"account", "user", "entries"}:
+            raise ValueError("invalid alias request")
+        account, _workdir, store = self._scoped_identity()
+        if request["account"] != account:
+            raise ValueError("alias account mismatch")
+        return {"aliases": store.member_alias_save(account, str(request["user"]),
+                                                   request["entries"])}
+
     def _api_subject_summary(self, store, account, user, source_id, subject):
         """A short saved description of one subject, or "" when nothing is stored yet.
 

@@ -30,3 +30,26 @@ test("worker 互动网络：@昵称建边，纯@消息不进词频但保留提�
   assert.ok(result.addressed.some(([name,id])=>name==="乙"&&id==="B"))
   assert.ok(result.addressed.some(([name,id])=>name==="不存在的人"&&id===null))
 })
+
+test("昵称映射：别名解析到同一成员ID，同名冲突不归并，自@排除",async()=>{
+  const {prepare}=await worker
+  const roster=[
+    {id:"A",name:"Artorias",aliasNames:["暹"]},
+    {id:"B",name:"小明"},
+    {id:"C",name:"乙",aliasNames:["重名"]},
+    {id:"D",name:"丙",aliasNames:["重名"]},
+  ]
+  const rows=[
+    {id:"1",senderId:"B",senderName:"小明",text:`@暹${AT}该你了`,time:1000},
+    {id:"2",senderId:"A",senderName:"Artorias",text:`@重名${AT}谁啊`,time:2000},
+    {id:"3",senderId:"B",senderName:"小明",text:`@Artorias${AT}马上`,time:3000},
+    {id:"4",senderId:"A",senderName:"Artorias",text:`@暹${AT}自提一条`,time:4000},
+  ]
+  const result=prepare(rows,roster,null)
+  assert.deepEqual(result.messages.find(m=>m.id==="1").mentions,["A"])
+  assert.deepEqual(result.messages.find(m=>m.id==="2").mentions,[])
+  assert.deepEqual(result.messages.find(m=>m.id==="3").mentions,["A"])
+  assert.deepEqual(result.messages.find(m=>m.id==="4").mentions,[])
+  assert.ok(result.addressed.some(([name,id])=>name==="重名"&&id===null))
+  assert.ok(result.addressed.some(([name,id])=>name==="暹"&&id==="A"))
+})

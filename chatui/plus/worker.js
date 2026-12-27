@@ -17,8 +17,12 @@ export function prepare(rows, roster, prior) {
       mentions:[]});
   }
   const names = new Map();
-  for (const {id,name} of members.values()) {
-    if (name) names.set(name,names.has(name) ? null : id);
+  for (const {id,name,aliasNames} of members.values()) {
+    // Manual aliases (群@昵称 / 聊天显示名) resolve to the same member id;
+    // collisions stay unresolved instead of merging distinct members.
+    for (const alias of [name, ...(Array.isArray(aliasNames) ? aliasNames : [])]) {
+      if (alias) names.set(alias,names.has(alias) ? null : id);
+    }
   }
   messages.sort((a,b)=>a.time-b.time);
   const addressed = new Map(prior?.addressed);

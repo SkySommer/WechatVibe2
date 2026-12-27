@@ -144,6 +144,12 @@ class ResultStore:
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, feature TEXT NOT NULL, "
                          "calls INTEGER NOT NULL, input_tokens INTEGER NOT NULL, "
                          "output_tokens INTEGER NOT NULL, PRIMARY KEY(account,session,source_id,feature))")
+            # Manual member alias mapping (group view). Keyed by the WeChat member
+            # id; user configuration — never cleared by analysis-cache resets.
+            conn.execute("CREATE TABLE IF NOT EXISTS member_alias_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, wxid TEXT NOT NULL, field TEXT NOT NULL, "
+                         "value TEXT NOT NULL, updated_at INTEGER NOT NULL, "
+                         "PRIMARY KEY(account,session,wxid,field))")
             # Full-text retrieval for the analysis queries (agent stage). Chinese has no
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
@@ -994,6 +1000,50 @@ class ResultStore:
                 return self.group_messages_count(account, session, conn=owned)
         return conn.execute("SELECT COUNT(*) FROM group_messages_v1 WHERE account=? AND session=?",
                             (account, session)).fetchone()[0]
+
+    _ALIAS_FIELDS = ("atName", "chatName", "reportName")
+
+    def member_alias_list(self, account, session):
+        """Manual member alias mapping: {wxid: {atName?, chatName?, reportName?}}."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT wxid,field,value FROM member_alias_v1 "
+                                "WHERE account=? AND session=?", (account, session)).fetchall()
+        result = {}
+        for wxid, field, value in rows:
+            if field in self._ALIAS_FIELDS:
+                result.setdefault(wxid, {})[field] = value
+        return result
+
+    def member_alias_save(self, account, session, entries):
+        """Upsert alias fields; an empty string clears the field back to defaults."""
+        if not isinstance(entries, list) or len(entries) > 2000:
+            raise ValueError("invalid alias entries")
+        payload = []
+        now = int(time.time() * 1000)
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"].strip():
+                raise ValueError("invalid alias entry")
+            wxid = entry["id"].strip()
+            for field in self._ALIAS_FIELDS:
+                value = entry.get(field)
+                if value is None:
+                    continue
+                if not isinstance(value, str) or len(value) > 120:
+                    raise ValueError("invalid alias value")
+                value = value.strip()
+                if value:
+                    payload.append((account, session, wxid, field, value, now))
+                else:
+                    payload.append((account, session, wxid, field, "", now))
+        with self.connect() as conn:
+            for account_, session_, wxid, field, value, updated in payload:
+                if value:
+                    conn.execute("INSERT OR REPLACE INTO member_alias_v1 VALUES (?,?,?,?,?,?)",
+                                 (account_, session_, wxid, field, value, updated))
+                else:
+                    conn.execute("DELETE FROM member_alias_v1 WHERE account=? AND session=? "
+                                 "AND wxid=? AND field=?", (account_, session_, wxid, field))
+        return self.member_alias_list(account, session)
 
     def group_message_inventory_save(self, account, session, highwater, *, conn=None):
         if conn is None:

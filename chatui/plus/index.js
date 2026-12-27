@@ -29,24 +29,29 @@ export function openPlus(host) {
       <button class="wp-ai">本页 AI 分析</button><button data-force>重新分析</button>
       <button data-stop hidden>结束分析</button>
       <button class="wp-summaries">成员摘要</button>
+      <button class="wp-alias">成员昵称</button>
       <input class="wp-agent-q" type="text" maxlength="500" placeholder="深度分析：例如「这个群谁最有影响力？」" autocomplete="off" spellcheck="false">
       <button class="wp-agent">深度分析</button>
     </section>
     <div class="wp-meta" role="note"></div>
     <div role="status"></div>
-    <div class="wp-agent-view" hidden></div><div class="wp-body"></div>`;
+    <div class="wp-agent-view" hidden></div><div class="wp-alias-view" hidden></div><div class="wp-body"></div>`;
   const get = s => dialog.querySelector(s);
   const [start,end] = dialog.querySelectorAll("input");
   const style = get("select"), body = get(".wp-body"), ai = get(".wp-ai");
   const agentQ = get(".wp-agent-q"), agent = get(".wp-agent"), agentView = get(".wp-agent-view");
   const force = get("[data-force]"), stop = get("[data-stop]");
-  const sum = get(".wp-summaries");
+  const sum = get(".wp-summaries"), aliasBtn = get(".wp-alias"), aliasView = get(".wp-alias-view");
   const today = new Date(), first = new Date();
   first.setDate(today.getDate()-29);
   start.value = day(first);
   end.value = day(today);
   get("strong").textContent = host.name;
   let tab = "network", ctx, task, range, view;
+  // Manual member alias mapping (id -> {atName, chatName, reportName}). Report
+  // names override display in the four views; at/chat names feed @-matching.
+  let aliasMap = { ...(host.aliases || {}) };
+  const aliasNames = id => [aliasMap[id]?.atName, aliasMap[id]?.chatName].filter(Boolean);
   const failedBatch = new Map();
   const progress = text => get('[role=status]').textContent = text;
   let bounds, records = {}, stopping = false, automaticEnd = true;
@@ -135,7 +140,8 @@ export function openPlus(host) {
       records[name] = record;
       if (name==="topics" || name==="roles" || (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
     }
-    const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile}));
+    const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile,
+      name:aliasMap[m.id]?.reportName || m.name}));
     ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],locate(id) {
       const row = stats.messages.find(m=>m.id===id);
       if (row) { dialog.close(); host.locate(row.cursor,id); }
@@ -187,7 +193,8 @@ export function openPlus(host) {
           for (const page of pages) worker.postMessage({page});
           // Member portraits are per-model data; the shared stats checkpoint must
           // not embed them, so the worker only receives identity fields.
-          worker.postMessage({roster:host.roster.map(({id,name,avatar})=>({id,name,avatar})),previous});
+          worker.postMessage({roster:host.roster.map(({id,name,avatar})=>({id,name,avatar,
+            aliasNames:aliasNames(id)})),previous});
         });
         requireRunning(host,signal);
         result.token ||= crypto.randomUUID();
@@ -317,6 +324,125 @@ export function openPlus(host) {
     });
   }
   sum.onclick = generateSummaries;
+  const aliasFields = [["atName","群@昵称"],["chatName","聊天显示名"],["reportName","报告显示名"]];
+  const aliasDraft = new Map();
+  const setAliasDraft = (id, key, value) => {
+    const current = aliasDraft.get(id) || {atName:"",chatName:"",reportName:""};
+    current[key] = value;
+    aliasDraft.set(id, current);
+  };
+  function aliasMembers() {
+    return ctx?.members?.length ? ctx.members : (host.roster || []).map(m=>({...m}));
+  }
+  function aliasRow(member) {
+    const saved = aliasMap[member.id] || {};
+    const configured = !!(saved.atName || saved.chatName || saved.reportName);
+    const draft = aliasDraft.get(member.id) || {};
+    const row = el("div","wp-alias-row"+(configured || draft.atName || draft.chatName || draft.reportName ? " configured" : ""));
+    row.dataset.id = member.id;
+    row.append(el("span","wp-alias-name",(member.name || member.id) + (configured ? " ·已配置" : "")));
+    for (const [key,label] of aliasFields) {
+      const field = el("label","wp-alias-field",label);
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 60;
+      input.value = draft[key] !== undefined ? draft[key] : (saved[key] || "");
+      input.placeholder = key === "reportName" ? "默认：" + (member.name || member.id) : "默认：未设置";
+      input.oninput = () => setAliasDraft(member.id, key, input.value.trim());
+      field.append(input);
+      row.append(field);
+    }
+    const reset = el("button","wp-alias-reset","恢复默认");
+    reset.type = "button";
+    reset.title = "清空该成员的三项自定义名称";
+    reset.onclick = () => {
+      for (const input of row.querySelectorAll("input")) input.value = "";
+      setAliasDraft(member.id, "atName", "");
+      setAliasDraft(member.id, "chatName", "");
+      setAliasDraft(member.id, "reportName", "");
+      row.classList.remove("configured");
+    };
+    row.append(reset);
+    return row;
+  }
+  function openAliasManager() {
+    aliasDraft.clear();
+    const search = el("input","wp-alias-search");
+    search.type = "search";
+    search.placeholder = "搜索成员（显示名、昵称、ID）";
+    const rows = el("div","wp-alias-rows");
+    const render = () => {
+      const query = search.value.trim().toLowerCase();
+      const members = aliasMembers().filter(m => !query ||
+        (m.name || "").toLowerCase().includes(query) ||
+        String(m.id).toLowerCase().includes(query) ||
+        aliasNames(m.id).some(n => n.toLowerCase().includes(query)));
+      rows.replaceChildren(...members.map(aliasRow));
+    };
+    search.oninput = render;
+    const batch = el("textarea","wp-alias-batch");
+    batch.rows = 3;
+    batch.placeholder = "批量设置报告显示名，每行一条：匹配名 = 报告显示名\n匹配名可为当前显示名、群@昵称、聊天显示名或成员ID";
+    const applyBatch = el("button","wp-alias-apply","应用批量");
+    applyBatch.type = "button";
+    applyBatch.onclick = () => {
+      const targets = aliasMembers();
+      let applied = 0;
+      for (const line of batch.value.split(/\n+/)) {
+        const parts = line.split("=");
+        if (parts.length < 2) continue;
+        const needle = parts[0].trim().toLowerCase();
+        const value = parts.slice(1).join("=").trim();
+        if (!needle || !value) continue;
+        const member = targets.find(m => (m.name || "").toLowerCase() === needle ||
+          String(m.id).toLowerCase() === needle ||
+          aliasNames(m.id).some(n => n.toLowerCase() === needle));
+        if (!member) continue;
+        setAliasDraft(member.id, "reportName", value);
+        applied++;
+      }
+      render();
+      progress(applied ? "批量已应用 "+applied+" 条 · 请点击保存" : "批量未匹配到成员");
+    };
+    const save = el("button","wp-alias-save","保存映射");
+    save.type = "button";
+    save.onclick = async () => {
+      if (!host.saveAliases) return progress("当前版本不支持昵称映射保存。");
+      const entries = [...aliasDraft].map(([id,fields])=>({id,...fields}));
+      if (!entries.length) return progress("没有修改需要保存。");
+      try {
+        aliasMap = await host.saveAliases(entries);
+        aliasDraft.clear();
+        if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.name;
+        render();
+        progress("昵称映射已保存 · 报告显示名即时生效，@匹配用于后续分析（不触发重新分析）");
+      } catch (error) {
+        progress("保存失败："+(error?.message || "请稍后重试"));
+      }
+    };
+    const exportBtn = el("button","wp-alias-export","导出 JSON");
+    exportBtn.type = "button";
+    exportBtn.title = "导出当前群聊的映射配置（仅本机文件，不会自动上传）";
+    exportBtn.onclick = () => {
+      const blob = new Blob([JSON.stringify(aliasMap,null,1)],{type:"application/json"});
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "昵称映射-" + (host.name || "群聊") + ".json";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    };
+    const close = el("button","wp-agent-close","返回分析");
+    close.type = "button";
+    close.onclick = () => { aliasView.hidden = true; };
+    aliasView.replaceChildren(
+      el("p","wp-alias-head","成员昵称映射：以微信成员唯一ID为主键，三个名称统一到同一成员。群@昵称与聊天显示名用于 @识别和身份匹配，报告显示名用于四页与画像展示；留空使用默认名称。"),
+      search, rows,
+      el("p","wp-alias-head","批量配置（可选）"), batch,
+      el("div","wp-alias-actions",applyBatch, save, exportBtn), close);
+    aliasView.hidden = false;
+    render();
+  }
+  aliasBtn.onclick = openAliasManager;
   stop.onclick = async ()=>{
     if (stopping) return;
     stopping = true;
