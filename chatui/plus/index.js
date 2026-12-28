@@ -444,8 +444,12 @@ export function openPlus(host) {
       search, rows,
       el("p","wp-alias-head","批量配置（可选）"), batch,
       actions, close);
+    // The alias manager stays editable regardless of analysis-task state; make
+    // that explicit instead of relying on controls() scoping alone.
+    for (const control of aliasView.querySelectorAll("input,textarea,button")) control.disabled = false;
     aliasView.hidden = false;
     render();
+    search.focus();
   }
   aliasBtn.onclick = openAliasManager;
   stop.onclick = async ()=>{
