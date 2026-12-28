@@ -1059,7 +1059,7 @@ class ResultStore:
                 value = entry.get(field)
                 if value is None:
                     continue
-                if not isinstance(value, str) or len(value) > 120:
+                if not isinstance(value, str) or len(value) > 200:
                     raise ValueError("invalid alias value")
                 value = value.strip()
                 if value:

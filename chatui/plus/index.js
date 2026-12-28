@@ -4,6 +4,7 @@ import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
 import * as summaries from "./summaries.js";
+import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
@@ -49,9 +50,11 @@ export function openPlus(host) {
   get("strong").textContent = host.name;
   let tab = "network", ctx, task, range, view;
   // Manual member alias mapping (id -> {atName, chatName, reportName}). Report
-  // names override display in the four views; at/chat names feed @-matching.
+  // names override display in the four views; at/chat names feed @-matching
+  // and accept multiple historical names separated by 、 or commas.
   let aliasMap = { ...(host.aliases || {}) };
-  const aliasNames = id => [aliasMap[id]?.atName, aliasMap[id]?.chatName].filter(Boolean);
+  const aliasNames = id => [
+    ...splitAlias(aliasMap[id]?.atName), ...splitAlias(aliasMap[id]?.chatName)];
   const failedBatch = new Map();
   const progress = text => get('[role=status]').textContent = text;
   let bounds, records = {}, stopping = false, automaticEnd = true;
@@ -346,11 +349,13 @@ export function openPlus(host) {
     row.append(el("span","wp-alias-name",(member.name || member.id)));
     for (const [key,label] of aliasFields) {
       const field = el("label","wp-alias-field",label);
+      if (key !== "reportName") field.title = "可填多个历史名称，用 、 ， , ; ; 或换行分隔";
       const input = document.createElement("input");
       input.type = "text";
-      input.maxLength = 60;
+      input.maxLength = 200;
       input.value = draft[key] !== undefined ? draft[key] : (saved[key] || "");
-      input.placeholder = key === "reportName" ? "默认：" + (member.name || member.id) : "默认：未设置";
+      input.placeholder = key === "reportName" ? "默认：" + (member.name || member.id) :
+        "默认：未设置（可多个，用、分隔）";
       input.oninput = () => setAliasDraft(member.id, key, input.value.trim());
       field.append(input);
       row.append(field);
@@ -374,6 +379,7 @@ export function openPlus(host) {
     search.type = "search";
     search.placeholder = "搜索成员（显示名、昵称、ID）";
     const rows = el("div","wp-alias-rows");
+    const pending = el("div","wp-alias-pending");
     const render = () => {
       const query = search.value.trim().toLowerCase();
       const members = aliasMembers().filter(m => !query ||
@@ -381,6 +387,67 @@ export function openPlus(host) {
         String(m.id).toLowerCase().includes(query) ||
         aliasNames(m.id).some(n => n.toLowerCase().includes(query)));
       rows.replaceChildren(...members.map(aliasRow));
+      renderPending();
+    };
+    // 历史昵称：分析窗口里没能匹配到成员的 @ 提及。指派后并入该成员的
+    // 群@昵称别名，下次分析时历史互动边即恢复。
+    const assignPending = (name, memberId) => {
+      const base = aliasDraft.get(memberId)?.atName !== undefined ?
+        splitAlias(aliasDraft.get(memberId).atName) : splitAlias(aliasMap[memberId]?.atName);
+      if (base.includes(name)) return false;
+      setAliasDraft(memberId, "atName", joinAlias([...base, name]));
+      return true;
+    };
+    const renderPending = () => {
+      const unresolved = new Set((ctx?.addressed || []).filter(([,id])=>!id).map(([name])=>name));
+      if (!unresolved.size) { pending.replaceChildren(); return; }
+      const counts = pendingMentionCounts(ctx?.messages || [], unresolved);
+      const firsts = pendingMentionFirstSeen(ctx?.messages || [], unresolved);
+      const known = new Set();
+      for (const m of aliasMembers()) {
+        if (m.name) known.add(m.name);
+        for (const n of aliasNames(m.id)) known.add(n);
+      }
+      const items = [...unresolved].map(name => ({name, count: counts.get(name) || 0,
+        first: firsts.get(name), collision: known.has(name)}))
+        .filter(item => item.count > 0).sort((a,b)=>b.count-a.count);
+      if (!items.length) { pending.replaceChildren(); return; }
+      const members = aliasMembers();
+      const block = el("div","wp-alias-pending-rows");
+      for (const item of items) {
+        const row = el("div","wp-alias-pending-row");
+        row.append(el("span","wp-alias-pending-name",
+          item.name+" ×"+item.count+(item.first ? " · 首见 "+new Date(item.first).toLocaleDateString("zh-CN") : "")));
+        if (item.collision) {
+          row.append(el("span","wp-alias-pending-note","同名冲突：请先修改相关成员的显示名再指派"));
+        } else {
+          const select = document.createElement("select");
+          select.className = "wp-alias-pending-select";
+          select.append(el("option","","指派给…"));
+          for (const m of members) {
+            const option = document.createElement("option");
+            option.value = m.id;
+            option.textContent = m.name || m.id;
+            select.append(option);
+          }
+          const assign = el("button","wp-alias-pending-assign","指派为@别名");
+          assign.type = "button";
+          assign.onclick = () => {
+            if (!select.value) return;
+            if (assignPending(item.name, select.value)) {
+              render();
+              progress("已并入「"+(members.find(m=>m.id===select.value)?.name || select.value)+
+                "」的群@昵称 · 请点击保存，保存后下次分析恢复历史@关系");
+            } else {
+              progress("该名字已在此成员的别名中");
+            }
+          };
+          row.append(select, assign);
+        }
+        block.append(row);
+      }
+      pending.replaceChildren(el("p","wp-alias-head",
+        "历史待确认提及（当前分析范围）：这些 @ 名字没能匹配到成员，多为成员改过的旧群昵称。指派后并入对应成员的群@昵称别名。"), block);
     };
     search.oninput = render;
     const batch = el("textarea","wp-alias-batch");
@@ -418,7 +485,7 @@ export function openPlus(host) {
         aliasDraft.clear();
         if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.name;
         render();
-        progress("昵称映射已保存 · 报告显示名即时生效，@匹配用于后续分析（不触发重新分析）");
+        progress("昵称映射已保存 · 报告显示名即时生效，@匹配（含历史别名）用于后续分析（不触发重新分析）");
       } catch (error) {
         progress("保存失败："+(error?.message || "请稍后重试"));
       }
@@ -440,13 +507,13 @@ export function openPlus(host) {
     const actions = el("div","wp-alias-actions");
     actions.append(applyBatch, save, exportBtn);
     aliasView.replaceChildren(
-      el("p","wp-alias-head","成员昵称映射：以微信成员唯一ID为主键，三个名称统一到同一成员。群@昵称与聊天显示名用于 @识别和身份匹配，报告显示名用于四页与画像展示；留空使用默认名称。"),
-      search, rows,
+      el("p","wp-alias-head","成员昵称映射：以微信成员唯一ID为主键，三个名称统一到同一成员。群@昵称与聊天显示名用于 @识别和身份匹配（可填多个历史名称，用 、 ， , ; ; 或换行分隔），报告显示名用于四页与画像展示；留空使用默认名称。"),
+      search, rows, pending,
       el("p","wp-alias-head","批量配置（可选）"), batch,
       actions, close);
     // The alias manager stays editable regardless of analysis-task state; make
     // that explicit instead of relying on controls() scoping alone.
-    for (const control of aliasView.querySelectorAll("input,textarea,button")) control.disabled = false;
+    for (const control of aliasView.querySelectorAll("input,textarea,button,select")) control.disabled = false;
     aliasView.hidden = false;
     render();
     search.focus();

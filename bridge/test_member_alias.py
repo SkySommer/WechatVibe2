@@ -32,10 +32,14 @@ class MemberAliasTests(unittest.TestCase):
         store = self.backend._scoped_identity()[2]
         account = self.source.account
         for entries in ("nope", [{"id": "   "}], [{}],
-                        [{"id": "a", "reportName": "x" * 121}], [{"id": 7}]):
+                        [{"id": "a", "reportName": "x" * 201}], [{"id": 7}]):
             with self.subTest(entries=entries):
                 with self.assertRaises(ValueError):
                     store.member_alias_save(account, "g@chatroom", entries)
+        # 多历史别名的分隔串合法（上限 200 字符）。
+        saved = store.member_alias_save(account, "g@chatroom",
+                                        [{"id": "a", "atName": "暹、小明白,小明"}])
+        self.assertEqual(saved["a"]["atName"], "暹、小明白,小明")
 
     def test_service_handlers_validate_scoped_account(self):
         backend = self.backend

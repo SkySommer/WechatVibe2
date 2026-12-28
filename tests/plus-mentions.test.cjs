@@ -4,6 +4,21 @@ const mentions = import("../chatui/plus/mentions.js")
 const worker = import("../chatui/plus/worker.js")
 const AT = "\u2005"
 
+test("多别名：分隔拆分、去重合并，待确认提及计数与首见时间",async()=>{
+  const {splitAlias,joinAlias,pendingMentionCounts,pendingMentionFirstSeen}=await mentions
+  assert.deepEqual(splitAlias("暹、小明白,小明； 暹"),["暹","小明白","小明"])
+  assert.deepEqual(splitAlias(""),[])
+  assert.equal(joinAlias(["暹","小明白","暹"," 小明 "]),"暹、小明白、小明")
+  const messages=[
+    {time:1000,text:`@小明白${AT}开会`},
+    {time:2000,text:`@暹${AT}收到`},
+    {time:3000,text:`@小明白${AT}@旧名字${AT}都来`},
+  ]
+  const unresolved=new Set(["小明白","旧名字"])
+  assert.deepEqual([...pendingMentionCounts(messages,unresolved)],[["小明白",2],["旧名字",1]])
+  assert.deepEqual([...pendingMentionFirstSeen(messages,unresolved)],[["小明白",1000],["旧名字",3000]])
+})
+
 test("提及解析：多人@识别、正文剥离、邮箱与普通@不受影响",async()=>{
   const {mentionNames,stripMentions}=await mentions
   assert.deepEqual(mentionNames(`@张三${AT}@李四${AT}今晚打游戏吗？`),["张三","李四"])
