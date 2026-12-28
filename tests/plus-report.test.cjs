@@ -15,6 +15,7 @@ function fixture() {
       fun:{article:"群聊锐评全文。",classics:[{label:"金句",id:"4"}],
         awards:{awards:[{title:"凌晨修仙奖",winners:["a"],citation:"别人数羊，他数日志。"}]}},
       annual:{narrative:"年度众生相长文。",months:{"2026-03":"三月小结"},ending:"明年继续。",
+        perMember:[{user:"a",line:"冲锋队长"}],
         awards:{awards:[{title:"年度修仙王",winners:["a"],citation:"低频高质。"}]},
         tang:{winner:"b",title:"下载器之神",reason:"低频高质",winnerName:"",
           radar:{"抽象程度":88,"原创能力":90,"传染能力":76,"单位消息唐度":95,"正经反差":70,"精神内核":82},
@@ -64,7 +65,10 @@ test("HTML 版面：单页 CSS、矢量图、转义与年度唐达人优先区�
   assert.equal(r.fileName,"群名X_2026年度群聊总结.pdf")
   const html = reportHtml(r)
   assert.ok(html.includes('@page {size: A4 landscape'))
-  assert.ok(html.includes("height:209.5mm") && html.includes("overflow:hidden"))
+  // 流式多页版面：内容分页自然流动（无固定高度/钳制），条目保持原子不跨页截断。
+  assert.ok(html.includes("break-inside:avoid"))
+  assert.ok(!html.includes("-webkit-line-clamp") && !html.includes("209.5mm"))
+  assert.ok(html.includes("月度小结") && html.includes("成员一句话年度总结"))
   assert.ok(!html.includes("<script"))
   // 危险字符与 HTML 结构一律转义。
   assert.ok(html.includes("群名&quot;X&quot;") && !html.includes('群名"X"'))

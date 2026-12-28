@@ -1,6 +1,6 @@
-// One-page A4 landscape PDF composition. Everything is assembled locally from
-// the already-loaded analysis state — no model calls, no network. The HTML is
-// printed by the desktop shell via printToPDF.
+// A4 landscape PDF composition. Everything is assembled locally from the
+// already-loaded analysis state — no model calls, no network. The layout flows
+// across as many pages as the content needs (no single-page constraint).
 import {overviewOf} from "./annual.js";
 import {radarSvg} from "./tang.js";
 import {analysisTextOf} from "./mentions.js";
@@ -64,9 +64,9 @@ export function buildReport(source) {
     funArticle: escape(ai?.fun?.article || ""), style: escape(source.style || ""),
     annual: annual ? {
       narrative: escape(ai.annual.narrative || ""),
-      months: Object.entries(ai.annual.months || {}).sort().slice(0,12)
+      months: Object.entries(ai.annual.months || {}).sort()
         .map(([k,s])=>({key:escape(k),summary:escape(s)})),
-      perMember: (ai.annual.perMember || []).slice(0,8).map(r=>({
+      perMember: (ai.annual.perMember || []).map(r=>({
         name:nameOf(r.user),line:escape(r.line)})),
       ending: escape(ai.annual.ending || ""),
       motto: !!source.hasBackground,
@@ -83,7 +83,7 @@ function ringStyle(topics) {
     return `${COLORS[i%COLORS.length]} ${from}% ${sum/total*100}%`; }).join(",") || "#888 0 100%";
 }
 
-function networkSvg(pairs,members) {
+function networkSvg(pairs) {
   const names = [...new Set(pairs.flatMap(p=>[p.a,p.b]))].slice(0,10);
   if (!names.length) return "";
   const w = 300, h = 168, cx = w/2, cy = h/2, r = Math.min(cx,cy)-26;
@@ -112,14 +112,20 @@ export function reportHtml(r) {
     stat("月均",compact(r.stats.月均)+" 条"),stat("最活跃时段",r.stats.最活跃时段)].join("");
   const ring = r.topics.length ? `<div class="rp-ring" style="background:conic-gradient(${ringStyle(r.topics)})"><div class="rp-ring-center">${compact(r.topics.reduce((s,t)=>s+t.n,0))}<small> 条已归类</small></div></div>` : "";
   const topicRows = r.topics.map((t,i)=>`<div class="rp-row"><span class="rp-dot" style="background:${COLORS[i%COLORS.length]}"></span><span class="rp-row-name">${t.name}</span><span class="rp-row-n">${t.n} · ${t.pct}%</span></div>`).join("") || `<p class="rp-empty">该时段暂无话题归类。</p>`;
-  const events = r.events.map(e=>`<div class="rp-event"><strong>${e.title}</strong><p>${e.summary}</p></div>`).join("") || "";
+  const events = r.events.map(e=>`<div class="rp-event"><strong>${e.title}</strong><p>${e.summary}</p></div>`).join("");
   const rankRows = r.ranking.map(x=>`<div class="rp-row"><span class="rp-row-name">${x.name}</span><span class="rp-row-n">${x.n}</span></div>`).join("");
   const roleCards = r.roles.map(c=>`<div class="rp-role"><strong>${c.name}</strong><em>${c.title}</em><p>${c.position}</p><div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div></div>`).join("") || `<p class="rp-empty">尚未生成人物卡片。</p>`;
   const pairRows = r.pairs.map(p=>`<div class="rp-row"><span class="rp-row-name">${p.a} × ${p.b}</span><span class="rp-row-n">${p.count} 次${p.mutual?" · 双向":""}</span></div>`).join("");
   const awardCards = r.awards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") || `<p class="rp-empty">暂无动态奖项。</p>`;
   const classicRows = r.classics.map(c=>`<div class="rp-quote"><em>${c.label}</em>${c.text}<span>—— ${c.who}</span></div>`).join("");
-  // 年度专属区：唐达人最高视觉优先级 + 年度众生相 + 年度奖项。信息过多时提取
-  // 重点（月度小结与成员一句话不进版面），保证单页不溢出。
+  const months = r.annual?.months?.length ? `
+    <section class="rp-panel"><h3>月度小结</h3>
+      ${r.annual.months.map(m=>`<div class="rp-month"><strong>${m.key}</strong><p>${m.summary}</p></div>`).join("")}
+    </section>` : "";
+  const people = r.annual?.perMember?.length ? `
+    <section class="rp-panel"><h3>成员一句话年度总结</h3>
+      ${r.annual.perMember.map(p=>`<div class="rp-person"><strong>${p.name}</strong><span>${p.line}</span></div>`).join("")}
+    </section>` : "";
   const annualBand = !r.annual ? "" : `
     <section class="rp-annual">
       ${r.annual.tang ? `
@@ -141,70 +147,76 @@ export function reportHtml(r) {
       ${r.annual?.motto ? `<span class="rp-motto">生活既已如此，何不当个唐人？</span>` : ""}
     </footer>`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${r.groupName} 群聊分析报告</title><style>
-@page {size: A4 landscape; margin: 0}
+@page {size: A4 landscape; margin: 9mm 10mm}
 * {box-sizing: border-box; margin: 0}
-html,body {width:297mm; height:209.5mm; overflow:hidden; background:#fff; color:#1c2b26;
-  font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif; font-size:8.6pt; line-height:1.45}
-.page {height:100%; display:flex; flex-direction:column; padding:7mm 9mm; gap:3mm}
-header {display:flex; align-items:baseline; gap:5mm; border-bottom:0.6mm solid #14ae83; padding-bottom:2mm}
+body {background:#fff; color:#1c2b26;
+  font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif; font-size:9pt; line-height:1.55;
+  overflow-wrap:anywhere}
+header {display:flex; align-items:center; gap:5mm; flex-wrap:wrap; border-bottom:0.6mm solid #14ae83; padding-bottom:2.5mm}
 header h1 {font-size:14pt; color:#0d6b4f; white-space:nowrap}
-header .rp-range {font-size:8pt; color:#5b6f68}
-.rp-tiles {display:flex; gap:3mm; margin-left:auto}
-.rp-tile {border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.2mm 3mm; text-align:center; min-width:16mm}
+header .rp-range {font-size:8.5pt; color:#5b6f68}
+.rp-tiles {display:flex; gap:3mm; flex-wrap:wrap; margin-left:auto}
+.rp-tile {border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.2mm 3mm; text-align:center; min-width:16mm; break-inside:avoid}
 .rp-tile strong {display:block; font-size:11pt}
-.rp-tile span {font-size:6.8pt; color:#5b6f68}
-main {flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:auto 1fr 1fr; gap:3mm}
-.rp-annual {grid-column:1/-1; display:flex; gap:4mm; border:0.6mm solid #c9a227; border-radius:2.5mm;
-  background:linear-gradient(120deg, rgb(201 162 39 / .12), transparent 55%); padding:3mm 4mm; min-height:0}
-.rp-tang {flex:0 0 46mm; display:flex; flex-direction:column; gap:1mm}
+.rp-tile span {font-size:7pt; color:#5b6f68}
+main {display:grid; grid-template-columns:1fr 1fr; gap:4mm; margin-top:4mm; align-items:start}
+.rp-annual {grid-column:1/-1; display:flex; gap:4mm; flex-wrap:wrap; border:0.6mm solid #c9a227; border-radius:2.5mm;
+  background:linear-gradient(120deg, rgb(201 162 39 / .12), transparent 55%); padding:3mm 4mm; break-inside:avoid}
+.rp-tang {flex:0 0 52mm; display:flex; flex-direction:column; gap:1mm; min-width:0}
 .rp-tang-head h3 {font-size:13pt; color:#a07d15; line-height:1.1}
-.rp-tang-kicker {font-size:6.8pt; color:#a07d15; font-weight:600}
+.rp-tang-kicker {font-size:7pt; color:#a07d15; font-weight:600}
 .rp-tang-head strong {font-size:12pt}
-.rp-tang-head em {font-size:8.6pt; color:#a07d15; font-style:normal}
-.rp-tang-reason {font-size:7.6pt; color:#5b6f68}
-.rp-tang-radar svg {width:40mm; height:auto}
+.rp-tang-head em {font-size:9pt; color:#a07d15; font-style:normal}
+.rp-tang-reason {font-size:8pt; color:#5b6f68}
+.rp-tang-radar svg {width:44mm; height:auto}
 .rp-tang-miss {color:#5b6f68}
 .rp-annual-right {flex:1; min-width:0; display:flex; flex-direction:column; gap:1.5mm}
-.rp-narrative p {display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden}
-.rp-annual-awards {display:grid; grid-template-columns:1fr 1fr; gap:2mm; min-height:0}
-section.rp-panel {border:0.3mm solid #d8e5df; border-radius:2.5mm; padding:2.5mm 3mm; min-height:0; overflow:hidden}
-section.rp-panel h3 {font-size:9.5pt; color:#0d6b4f; margin-bottom:1.5mm; white-space:nowrap}
-.rp-flex {display:flex; gap:3mm; min-height:0}
+.rp-annual-right h4 {font-size:9.5pt; color:#0d6b4f; margin-bottom:1mm; break-after:avoid}
+.rp-annual-awards {display:grid; grid-template-columns:1fr 1fr; gap:2mm}
+section.rp-panel {border:0.3mm solid #d8e5df; border-radius:2.5mm; padding:2.5mm 3mm; min-width:0}
+section.rp-panel h3 {font-size:9.5pt; color:#0d6b4f; margin-bottom:1.5mm; break-after:avoid}
+.rp-flex {display:flex; gap:3mm}
+.rp-col {flex:1; min-width:0}
 .rp-ring {width:30mm; aspect-ratio:1; border-radius:50%; display:grid; place-items:center; flex:0 0 auto}
 .rp-ring-center {width:72%; height:72%; border-radius:50%; background:#fff; display:grid; place-items:center;
   text-align:center; font-size:9pt; font-weight:600; color:#0d6b4f}
-.rp-ring-center small {font-weight:400; font-size:6.8pt}
-.rp-col {flex:1; min-width:0}
-.rp-row {display:flex; align-items:center; gap:1.5mm; padding:0.6mm 0; border-bottom:0.2mm solid #eef4f1}
+.rp-ring-center small {font-weight:400; font-size:7pt}
+.rp-row {display:flex; align-items:center; gap:1.5mm; padding:0.6mm 0; border-bottom:0.2mm solid #eef4f1; break-inside:avoid}
 .rp-dot {width:2mm; height:2mm; border-radius:50%; flex:0 0 auto}
 .rp-row-name {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .rp-row-n {color:#5b6f68; font-variant-numeric:tabular-nums; white-space:nowrap}
-.rp-event {margin-bottom:1.5mm; padding-left:2mm; border-left:0.6mm solid #14ae83}
-.rp-event p {display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:#3c4f48; font-size:7.8pt}
-.rp-role {display:inline-block; width:calc(50% - 1.5mm); vertical-align:top; border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.5mm 2mm; margin-bottom:1.5mm}
-.rp-role em {display:block; color:#0d6b4f; font-style:normal; font-size:8pt}
-.rp-role p {font-size:7.4pt; color:#3c4f48; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.rp-tags span {display:inline-block; border:0.2mm solid #d8e5df; border-radius:1mm; padding:0 1mm; font-size:6.8pt; color:#5b6f68; margin:0.5mm 0.5mm 0 0}
-.rp-net {width:100%; max-height:34mm}
-.rp-award {border:0.3mm solid #e3d9b8; border-radius:2mm; padding:1.5mm 2mm; background:rgb(201 162 39 / .06); margin-bottom:1.5mm}
+.rp-event {margin-bottom:2mm; padding-left:2mm; border-left:0.6mm solid #14ae83; break-inside:avoid}
+.rp-event strong {font-size:8.5pt}
+.rp-event p {color:#3c4f48; font-size:8pt; margin-top:0.5mm}
+.rp-role {display:inline-block; width:calc(50% - 1.5mm); vertical-align:top; border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.5mm 2mm; margin-bottom:1.5mm; break-inside:avoid}
+.rp-role em {display:block; color:#0d6b4f; font-style:normal; font-size:8.5pt}
+.rp-role p {font-size:8pt; color:#3c4f48; margin-top:0.5mm}
+.rp-tags span {display:inline-block; border:0.2mm solid #d8e5df; border-radius:1mm; padding:0 1mm; font-size:7pt; color:#5b6f68; margin:0.5mm 0.5mm 0 0}
+.rp-net {width:100%; height:auto; margin-bottom:1.5mm}
+.rp-award {border:0.3mm solid #e3d9b8; border-radius:2mm; padding:1.5mm 2mm; background:rgb(201 162 39 / .06); margin-bottom:2mm; break-inside:avoid}
 .rp-award strong {color:#a07d15}
-.rp-award em {font-style:normal; margin-left:1.5mm; font-size:7.8pt}
-.rp-award p {font-size:7.4pt; color:#3c4f48; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
-.rp-quote {border-bottom:0.2mm solid #eef4f1; padding:0.8mm 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.rp-quote em {color:#0d6b4f; font-style:normal; margin-right:1.5mm; font-size:7pt}
-.rp-quote span {color:#5b6f68; font-size:7pt}
-.rp-month {margin-bottom:1.2mm; padding-left:2mm; border-left:0.6mm solid #14ae83}
-.rp-month p {display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:7.4pt; color:#3c4f48}
-.rp-person {display:inline-block; width:calc(50% - 1.5mm); border-bottom:0.2mm solid #eef4f1; padding:0.6mm 0; vertical-align:top}
+.rp-award em {font-style:normal; margin-left:1.5mm; font-size:8pt}
+.rp-award p {font-size:8pt; color:#3c4f48; margin-top:0.5mm}
+.rp-quote {border-bottom:0.2mm solid #eef4f1; padding:1mm 0; break-inside:avoid}
+.rp-quote em {color:#0d6b4f; font-style:normal; margin-right:1.5mm; font-size:7.5pt}
+.rp-quote span {color:#5b6f68; font-size:7.5pt}
+.rp-month {margin-bottom:2mm; padding-left:2mm; border-left:0.6mm solid #14ae83; break-inside:avoid}
+.rp-month strong {font-size:8.5pt}
+.rp-month p {font-size:8pt; color:#3c4f48; margin-top:0.5mm}
+.rp-person {border-bottom:0.2mm solid #eef4f1; padding:1mm 0; break-inside:avoid}
 .rp-person strong {margin-right:1.5mm}
-.rp-person span {color:#3c4f48; font-size:7.4pt}
-.rp-article {display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden}
+.rp-person span {color:#3c4f48; font-size:8pt}
+.rp-article {margin-top:1.5mm}
 .rp-empty {color:#5b6f68}
-.rp-footer {display:flex; align-items:center; gap:4mm; border-top:0.3mm solid #d8e5df; padding-top:1.5mm;
-  font-size:6.8pt; color:#5b6f68}
+.rp-footer {display:flex; align-items:center; gap:4mm; flex-wrap:wrap; border-top:0.3mm solid #d8e5df; padding-top:2mm;
+  margin-top:5mm; font-size:7.5pt; color:#5b6f68}
 .rp-footer span:nth-child(2) {margin-left:auto}
 .rp-motto {color:#a07d15; font-weight:600}
-</style></head><body><div class="page">
+@media print {
+  section.rp-panel, header, footer {break-inside:auto}
+  .rp-award,.rp-event,.rp-role,.rp-quote,.rp-month,.rp-person,.rp-row,.rp-tile,.rp-annual {break-inside:avoid}
+}
+</style></head><body>
 <header><h1>${r.groupName}${r.annual ? " · 年度群聊总结" : " · 群聊分析"}</h1>
 <span class="rp-range">${escape(r.range)}${r.style ? " · "+r.style : ""}</span>
 <div class="rp-tiles">${tiles}</div></header>
@@ -214,10 +226,11 @@ ${annualBand}
 <div class="rp-col">${topicRows}</div></div>${events}</section>
 <section class="rp-panel"><h3>核心成员与人物定位</h3><div class="rp-flex"><div class="rp-col">${rankRows}</div>
 <div class="rp-col">${roleCards}</div></div></section>
-<section class="rp-panel"><h3>社交关系网络</h3>${networkSvg(r.pairs,r.ranking)}${pairRows}</section>
+<section class="rp-panel"><h3>社交关系网络</h3>${networkSvg(r.pairs)}${pairRows}</section>
 <section class="rp-panel"><h3>趣味奖项 · 经典语录${r.funArticle ? " · 群聊锐评" : ""}</h3>
 ${awardCards}${classicRows}${r.funArticle ? `<p class="rp-article">${r.funArticle}</p>` : ""}</section>
+${months}${people}
 </main>
 ${footer}
-</div></body></html>`;
+</body></html>`;
 }

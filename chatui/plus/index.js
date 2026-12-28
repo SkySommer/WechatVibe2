@@ -611,7 +611,7 @@ export function openPlus(host) {
       if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
       const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
         fileName:payload.fileName});
-      progress(result?.saved ? "PDF 已导出："+result.path : "已取消导出。");
+      progress(result?.saved ? "PDF 已导出（"+(result.pages||"?")+" 页）："+result.path : "已取消导出。");
     });
   };
   stop.onclick = async ()=>{

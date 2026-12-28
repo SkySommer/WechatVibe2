@@ -187,8 +187,15 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
           path.dirname(path.resolve(choice.filePath)) === path.parse(choice.filePath).root) return { saved: false };
       const sheet = new BrowserWindow({
         show: false, frame: false, disableAutoHideCursor: true,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
-          javascript: false },
+        webPreferences: {
+          sandbox: true, contextIsolation: true, nodeIntegration: false,
+          javascript: false,
+          // The default session cancels file:/ftp: requests app-wide (the shell's
+          // pages must come from the loopback bridge). The print sheet gets its own
+          // in-memory partition so the temp report file can load without touching
+          // that posture; it never talks to the network.
+          partition: "report-print",
+        },
       });
       // Electron 44 removed webContents.setContent; the report goes through a
       // temp file + loadFile instead (data: URLs cap out far below the payload cap).
