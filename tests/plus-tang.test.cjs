@@ -100,3 +100,24 @@ test("终评模型失败降级为可重试错误，不崩溃",async()=>{
   assert.match(value.error,/模型超时/)
   assert.ok(!value.winner)
 })
+
+test("反退化：高发言量、频用唐字、被攻击最多者都不因数量成为候选人",async()=>{
+  const {aggregate} = await tang
+  const messages = []
+  const add = (user,text,month,hour)=>messages.push({id:String(messages.length),user,
+    time:new Date(2026,month,4,hour).getTime(),text,type:"文本",mentions:[]})
+  // d 发言最多且句句带「唐」；e 被攻击次数最多；两人都没有主动事件贡献。
+  for (let i=0;i<60;i++) add("d",`唐唐唐${i}今天也很唐`,0,9)
+  for (let i=0;i<40;i++) add("e",`又挨骂了${i}`,0,10)
+  for (let i=0;i<20;i++) add("f",`正常发言${i}`,1,11)
+  const monthly = {"2026-01":[
+    {title:"抽象事件一",origin:"f",supporters:[],target:"e",ids:["0","1"],quote:"0"},
+    {title:"抽象事件二",origin:"f",supporters:[],target:"e",ids:["2","3"],quote:"2"},
+    {title:"抽象事件三",origin:"f",supporters:[],target:"e",ids:["4","5"],quote:"4"}],
+    "2026-02":[{title:"抽象事件四",origin:"f",supporters:[],target:"d",ids:["6","7"],quote:"6"}]}
+  const {candidates} = aggregate(messages,monthly)
+  // d/e 只以被攻击或词频出现，不进入候选；唯一发起者 f 入选。
+  assert.deepEqual(candidates.map(c=>c.id),["f"])
+  assert.equal(candidates[0].events,4)
+  assert.ok(candidates.every(c=>!(c.targeted > c.events)))
+})
