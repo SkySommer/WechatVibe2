@@ -63,6 +63,23 @@ with sync_playwright() as p:
              citation:'太阳还没起床，集合坐标已经躺在群里了。',evidence:{n:1}},
             {title:'补给线双打组合',winners:['成员1','成员2'],reason:'互动组合以供水与备水闭环',
              citation:'一人带壶一人带杯，补给线从山脚一路闭环到山顶。',evidence:{n:2}}]};
+          if(key==='annual-month-v1') return {summary:'本月大家主要在商量周末集合地点与路线，氛围轻松。'};
+          if(key==='annual-summary-v1') return {narrative:'这一年，周末出逃计划群从日出徒步聊到火锅订座，集合时间越定越早，补给线越带越全。',
+            events:[{title:'日出徒步路线敲定',summary:'集合时间与路线的集中讨论'}],
+            perMember:[{member:'成员1',line:'领队气质拉满'},{member:'成员2',line:'咖啡因驱动的移动补给站'}],
+            highlights:[{n:1,note:'开群第一句'},{n:2,note:'咖啡宣言'}],
+            ending:'新的一年，山还是那座山，人还是那群人。'};
+          if(key==='annual-awards-v1') return {awards:[{title:'年度日出先遣官',winners:['成员1'],
+            reason:'多次在日出前发起集合',citation:'太阳还没起床，他已经把坐标发进群里。',evidence:{n:1}}]};
+          if(key==='tang-month-v1') return {events:[{title:'日出前集合令',origin:'成员1',
+            supporters:['成员2'],target:null,ids:[1,2,3],quote:1}]};
+          if(key==='tang-final-v1') return {winner:'成员1',title:'日出指挥官',reason:'低频但每条都决定全群行程',
+            citation:'他一年只说了几句话，但每一句都改变了八个人的起床时间。用最正经的语气干最抽象的事，日出之前他是群里的太阳。这种把朋友从被窝里钓出来的执着，正是唐的精神内核。',
+            radar:{'抽象程度':82,'原创能力':78,'传染能力':85,'单位消息唐度':90,'正经反差':88,'精神内核':80},
+            scenes:[{n:1,note:'日出集合令'},{n:2,note:'咖啡宣言'},{n:3,note:'保温杯宣言'}],
+            quote:{n:1,note:'年度语录'},behaviors:['用正经语气干抽象的事','自带补给线'],
+            differences:'别人靠数量，他靠精度。',
+            nominees:[{member:'成员2',note:'咖啡因永动机'},{member:'成员3',note:'摄影器材库'}]};
           throw Error(key);
         }});
     }""")
@@ -106,8 +123,22 @@ with sync_playwright() as p:
             assert page.locator(".aw-card .pc-quote").count() == 2
             page.locator(".wp-tools select").select_option(index=1)
             page.wait_for_selector(".pc-card")
-            page.locator(".pc-card button").first.click()
-            assert page.evaluate("typeof window.hit==='string'")
+    # 年度总结 AI 流程：月度小结→全年综合→年度奖项→唐达人金色卡片（六维雷达/名场面）。
+    page.click('[data-tab=annual]')
+    page.click(".wp-ai")
+    page.wait_for_selector(".tang-card")
+    assert "年度唐达人" in page.inner_text(".tang-title")
+    assert page.locator(".tang-radar").count() == 1
+    assert page.locator(".tang-scenes .pc-quote").count() == 3
+    assert page.locator(".aw-card").count() >= 1
+    assert "娱乐性分析" in page.inner_text(".tang-card")
+    page.wait_for_timeout(850)
+    assert page.eval_on_selector(".wp-body","e=>e.scrollWidth<=e.clientWidth+1")
+    page.screenshot(path=root/f"docs/assets/plus/annual.png")
+    # 收尾：回到趣味页做定位点击（会关闭对话框）。
+    page.click('[data-tab=fun]')
+    page.locator(".pc-card button").first.click()
+    assert page.evaluate("typeof window.hit==='string'")
     page.wait_for_selector(".wv-plus",state="detached")
     # Test the production member toolbar against synthetic history and model responses.
     js = (root/"chatui/app.js").read_text(encoding="utf-8")

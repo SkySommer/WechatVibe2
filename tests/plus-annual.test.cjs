@@ -46,14 +46,17 @@ test("年度分析：逐月小结+全年综合，模型只见成员编号与编�
       ending:"新的一年继续当唐人。"}
   }
   const value = await analyze(ctx)
-  // 两个月各一次月度小结，之后全年综合，最后年度动态奖项。
+  // 两个月各一次月度小结，之后全年综合、年度奖项、唐达人月度事件提取；
+  // 本测试的模型桩不产出事件，终评按设计跳过（证据不足不评选）。
   assert.deepEqual(calls.map(c=>c.key),
-    ["annual-month-v1","annual-month-v1","annual-summary-v1","annual-awards-v1"])
+    ["annual-month-v1","annual-month-v1","annual-summary-v1","annual-awards-v1",
+     "tang-month-v1","tang-month-v1"])
   assert.equal(calls[0].data.月份,"2026-01")
   // 模型数据不含真实昵称/ID。
   for (const {data} of calls) assert.ok(!JSON.stringify(data).includes("甲") && !JSON.stringify(data).includes('"a"'))
-  // 月度检查点逐月保存。
-  assert.deepEqual(checkpoints.map(c=>Object.keys(c.months)),[["2026-01"],["2026-01","2026-03"]])
+  // 月度小结检查点逐月保存（唐达人检查点带 tang 字段，不计入）。
+  assert.deepEqual(checkpoints.filter(c=>c.months && !c.tang).map(c=>Object.keys(c.months)),
+    [["2026-01"],["2026-01","2026-03"]])
   // 全年综合：别名映射回真实成员，越界编号被丢弃。
   assert.equal(value.narrative,"全年总结长文。")
   assert.equal(value.perMember.length,1)
@@ -75,7 +78,8 @@ test("年度分析断点续传：已有月度小结不再重发，缺失月份�
     return {narrative:"综合。",events:[],perMember:[],highlights:[],ending:""}
   }
   const value = await analyze(ctx)
-  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1"])
+  // 唐达人月度批次也按 data.月份 记录（无事件 → 不进终评）。
+  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1","2026-01","2026-03"])
   assert.equal(value.months["2026-01"],"一月小结（缓存）")
   assert.equal(value.months["2026-03"],"三月小结。")
 })
