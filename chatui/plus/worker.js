@@ -1,8 +1,31 @@
 import {compute} from "./network.js";
-import {mentionNames} from "./mentions.js";
+import {knownMentionNames, mentionNames, stripKnownMentions} from "./mentions.js";
+
+// Normalization identity: roster names + manual aliases + algorithm version.
+// When it changes (member renamed, alias added), saved stats text and its word
+// frequency must rebuild, so the stats token rotates and analysis caches whose
+// batch text actually changed re-run.
+const NORM_VERSION = 2;
+
+// Anchored to the PASSED-IN roster (names + manual aliases) — never to the
+// member set the rows loop grows — so the identity is stable across
+// incremental prepares with the same roster.
+function normRev(roster) {
+  const parts = [String(NORM_VERSION)];
+  for (const {id, name, aliasNames} of [...(roster || [])].sort((a,b)=>a.id<b.id?-1:1)) {
+    parts.push(id, name || "", ...(Array.isArray(aliasNames) ? aliasNames : []));
+  }
+  const s = parts.join("\u0001");
+  let h = 0;
+  for (let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) >>> 0;
+  return String(h);
+}
 
 export function prepare(rows, roster, prior) {
+  const revision = normRev(roster);
   const members = new Map([...(prior?.members || []), ...roster].map(m => [m.id,{...m}]));
+  // 名称/别名变化后，旧统计里的正文与词频已过期：丢弃缓存全量重建。
+  if (prior && prior.normRev !== revision) prior = null;
   const messages = [];
   const seen = new Set(prior?.messages.map(m=>m.id));
   for (const row of rows) {
@@ -24,6 +47,9 @@ export function prepare(rows, roster, prior) {
       if (alias) names.set(alias,names.has(alias) ? null : id);
     }
   }
+  // 手工输入的 @提及没有微信特殊空格：名字精确命中成员/别名时，
+  // 同样从分析正文剥离并计入互动。
+  const knownNames = [...new Set([...names.keys()])].sort((a,b)=>b.length-a.length);
   messages.sort((a,b)=>a.time-b.time);
   const addressed = new Map(prior?.addressed);
   if (prior && ((messages.length && messages[0].time < prior.messages.at(-1).time) ||
@@ -50,12 +76,22 @@ export function prepare(rows, roster, prior) {
         active.add(id);
       }
     }
+    // 手工输入的裸 @别名（无特殊空格）同样建边——仅精确命中已知名字。
+    for (const name of knownMentionNames(m.text, knownNames)) {
+      const id = names.get(name);
+      addressed.set(name,id || null);
+      if (id && id !== m.user && !m.mentions.includes(id)) {
+        m.mentions.push(id);
+        active.add(id);
+      }
+    }
+    m.analysisText = stripKnownMentions(m.text, knownNames);
   }
   messages.sort((a,b)=>a.time-b.time);
   const people = [...active].map(id=>members.get(id));
   return {messages:prior ? prior.messages.concat(messages) : messages,
     addressed:[...addressed],members:people,network:compute(messages,people,prior),
-    token:prior?.token};
+    token:prior?.token,normRev:revision};
 }
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {

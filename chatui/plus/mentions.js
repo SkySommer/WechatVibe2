@@ -59,3 +59,41 @@ export function pendingMentionFirstSeen(messages, unresolvedNames) {
   }
   return firstSeen;
 }
+
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Analysis text with BOTH mention shapes removed: the WeChat pattern
+// ("@name" + special space, no roster needed) and — only when the name is a
+// KNOWN member name or alias — bare "@name" typed without the special space.
+// Word boundaries keep emails like x@god.com untouched.
+export function stripKnownMentions(text, knownNames) {
+  let result = stripMentions(text);
+  if (!knownNames?.length || typeof result !== "string" || !result.includes("@")) return result;
+  for (const name of [...knownNames].sort((a, b) => b.length - a.length)) {
+    const escaped = escapeRegExp(name);
+    result = result.replace(
+      new RegExp("(^|[^A-Za-z0-9._%+-])@" + escaped + "(?=$|[^A-Za-z0-9])", "gu"),
+      "$1");
+  }
+  return result.trim();
+}
+
+// Names matched by the same bare-@ rule stripKnownMentions uses (longest
+// first) — callers resolve them to member ids for the interaction graph.
+export function knownMentionNames(text, knownNames) {
+  if (!knownNames?.length || typeof text !== "string" || !text.includes("@")) return [];
+  const found = [];
+  for (const name of [...knownNames].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp("(^|[^A-Za-z0-9._%+-])@" + escapeRegExp(name) + "(?=$|[^A-Za-z0-9])", "u");
+    if (re.test(text)) found.push(name);
+  }
+  return found;
+}
+
+// Preferred analysis text for a stats message: the worker precomputes it with
+// roster knowledge; raw messages (fixtures, legacy checkpoints) fall back to
+// the pattern-only strip.
+export function analysisTextOf(message) {
+  if (message?.analysisText !== undefined) return message.analysisText;
+  return stripMentions(message?.text || "");
+}

@@ -1,5 +1,5 @@
 // Keep all message references local. The model may only choose an index in its sample.
-import {stripMentions} from "./mentions.js";
+import {analysisTextOf, stripMentions} from "./mentions.js";
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 const top = (map, n = 3) => Array.from(map).sort((a,b) => b[1]-a[1]).slice(0,n);
 const words = new Intl.Segmenter("zh", {granularity:"word"});
@@ -35,8 +35,9 @@ async function collect(ctx) {
     if (!p) continue;
     const date = new Date(m.time), hour = date.getHours(), text = (m.text || "").trim();
     // Addressed @names are interaction data: statistics and samples run on the
-    // analysis text, so "@张三 " never becomes 口癖/高频词/标志性发言.
-    const analysis = stripMentions(text);
+    // precomputed analysis text (pattern + known bare-@ mentions removed), so
+    // "@张三 " never becomes 口癖/高频词/标志性发言.
+    const analysis = analysisTextOf(m);
     p.lines.push(m);
     p.days.add(date.toDateString());
     bump(p.hours,hour);
@@ -67,12 +68,12 @@ async function collect(ctx) {
         bump(totals,segment);
       }
     }
-    if (!p.example || (stripMentions(p.example.text).length < Math.min(60,analysis.length) && analysis.length <= 80)) p.example = m;
+    if (!p.example || (analysisTextOf(p.example).length < Math.min(60,analysis.length) && analysis.length <= 80)) p.example = m;
   }
   return [...people.values()].filter(p => p.lines.length).map(p => {
     const {id,name,profile} = p.member, node = nodes.get(id);
     const [phrase,times] = top(p.phrases,1)[0] || [];
-    p.phrase = times >= 2 ? p.lines.find(m => stripMentions((m.text || "").trim()) === phrase) : null;
+    p.phrase = times >= 2 ? p.lines.find(m => analysisTextOf(m) === phrase) : null;
     p.times = times || 0;
     const count = p.lines.length;
     const distinctive = new Map();
@@ -111,7 +112,7 @@ export async function analyze(ctx) {
     clean(card.review) && clean(card.style) && clean(card.role);
   const askCards = async (group,groupSamples) => {
     const response = await ctx.ask("roles",rolePrompt,group.map((p,index) => ({
-      index, ...p.info, 样本:groupSamples[index].map(m => stripMentions(m.text || "").slice(0,120))
+      index, ...p.info, 样本:groupSamples[index].map(m => analysisTextOf(m).slice(0,120))
     })));
     const cards = group.map((p,index) => {
       const card = response?.cards?.find?.(c => Number(c?.index) === index);
@@ -123,7 +124,7 @@ export async function analyze(ctx) {
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("分析群内角色 "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
-    const samples = batch.map(p => sample(p.lines.filter(m => stripMentions(m.text || "").trim()),10));
+    const samples = batch.map(p => sample(p.lines.filter(m => analysisTextOf(m).trim()),10));
     let cards;
     try {
       cards = await askCards(batch,samples);

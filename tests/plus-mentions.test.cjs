@@ -68,3 +68,32 @@ test("昵称映射：别名解析到同一成员ID，同名冲突不归并，自
   assert.ok(result.addressed.some(([name,id])=>name==="重名"&&id===null))
   assert.ok(result.addressed.some(([name,id])=>name==="暹"&&id==="A"))
 })
+
+test("裸@已知别名：无特殊空格也剥离建边，邮箱保留，别名变化触发重建",async()=>{
+  const {prepare}=await worker
+  const roster=[
+    {id:"A",name:"牛哲",aliasNames:["哥们大婚"]},
+    {id:"B",name:"拿宝"},
+  ]
+  const rows=[
+    {id:"1",senderId:"B",senderName:"拿宝",text:"@哥们大婚",time:1000},
+    {id:"2",senderId:"A",senderName:"牛哲",text:`@哥们大婚${AT}来了`,time:2000},
+    {id:"3",senderId:"B",senderName:"拿宝",text:"邮箱 x@came.com 保留",time:3000},
+  ]
+  const first=prepare(rows,roster,null)
+  const m1=first.messages.find(m=>m.id==="1")
+  assert.equal(m1.analysisText,"")
+  assert.deepEqual(m1.mentions,["A"])
+  assert.equal(first.messages.find(m=>m.id==="2").analysisText,"来了")
+  assert.equal(first.messages.find(m=>m.id==="3").analysisText,"邮箱 x@came.com 保留")
+  assert.ok(first.addressed.some(([name,id])=>name==="哥们大婚"&&id==="A"))
+  // 名称/别名未变：增量沿用旧统计。
+  const second=prepare([{id:"4",senderId:"B",senderName:"拿宝",text:"新增一条",time:4000}],roster,first)
+  assert.equal(second.normRev,first.normRev)
+  assert.equal(second.messages.length,4)
+  // 别名变化：normRev 失配 → 丢弃旧缓存全量重建。
+  const roster2=[{id:"A",name:"牛哲",aliasNames:["宇宙大婚"]},{id:"B",name:"拿宝"}]
+  const third=prepare([],roster2,{...first,normRev:"999"})
+  assert.equal(third.messages.length,0)
+  assert.notEqual(third.normRev,first.normRev)
+})
