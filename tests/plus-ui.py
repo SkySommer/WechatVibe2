@@ -135,6 +135,9 @@ with sync_playwright() as p:
     page.wait_for_timeout(850)
     assert page.eval_on_selector(".wp-body","e=>e.scrollWidth<=e.clientWidth+1")
     page.screenshot(path=root/f"docs/assets/plus/annual.png")
+    # PDF 导出入口：纯浏览器环境无桌面宿主，明示不可用而不是静默失败。
+    page.click(".wp-export")
+    page.get_by_text("PDF 导出仅在桌面客户端可用",exact=False).wait_for()
     # 收尾：回到趣味页做定位点击（会关闭对话框）。
     page.click('[data-tab=fun]')
     page.locator(".pc-card button").first.click()

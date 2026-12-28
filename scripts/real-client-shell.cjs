@@ -172,6 +172,38 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       return true;
     });
 
+    // One-page A4 landscape report composed in the renderer from already-loaded
+    // analysis state; the sheet only prints it. No model, no network.
+    ipcMain.handle("real-client:export-plus-pdf", async (event, payload) => {
+      if (!trustedFrame(event) || selfTest || !payload || typeof payload !== "object" ||
+          typeof payload.html !== "string" || !payload.html.trim() ||
+          payload.html.length > 8_000_000 ||
+          !/^[^\\/:*?"<>|\r\n]{1,120}\.pdf$/.test(payload.fileName || "")) return { saved: false };
+      const choice = await dialog.showSaveDialog(window, {
+        title: "导出群聊分析 PDF", defaultPath: payload.fileName,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (choice.canceled || !choice.filePath ||
+          path.dirname(path.resolve(choice.filePath)) === path.parse(choice.filePath).root) return { saved: false };
+      const sheet = new BrowserWindow({
+        show: false, frame: false, disableAutoHideCursor: true,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
+          javascript: false, images: false },
+      });
+      try {
+        await sheet.webContents.setContent(payload.html, { baseURL: "about:blank" });
+        const pdf = await sheet.webContents.printToPDF({
+          landscape: true, printBackground: true, preferCSSPageSize: true, pageSize: "A4",
+          margins: { top: 0, bottom: 0, left: 0, right: 0 },
+        });
+        await fs.promises.writeFile(choice.filePath, pdf);
+        return { saved: true, path: choice.filePath,
+          pages: pdf.toString("latin1").split("/Type /Page").length - 1 };
+      } finally {
+        sheet.destroy();
+      }
+    });
+
     ipcMain.handle("real-client:app-version", (event) => {
       if (!trustedFrame(event)) return null;
       return app.getVersion();

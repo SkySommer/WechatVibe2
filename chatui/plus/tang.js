@@ -182,7 +182,7 @@ function normalizeFinal(result,{reverse,pool,candidates}) {
 
 // ---------- render ----------
 
-function radarSvg(radar) {
+export function radarSvg(radar) {
   const cx=120, cy=104, r=72;
   const point = (i,v)=>{ const a = Math.PI*2*i/DIMS.length - Math.PI/2;
     return [cx+Math.cos(a)*r*v, cy+Math.sin(a)*r*v]; };

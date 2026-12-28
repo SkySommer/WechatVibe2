@@ -5,6 +5,7 @@ import * as topics from "./topics.js";
 import * as fun from "./fun.js";
 import * as annual from "./annual.js";
 import * as summaries from "./summaries.js";
+import {buildReport, reportHtml} from "./report.js";
 import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
@@ -33,6 +34,7 @@ export function openPlus(host) {
       <button class="wp-summaries">成员摘要</button>
       <button class="wp-alias">成员昵称</button>
       <button class="wp-bg">群聊背景</button>
+      <button class="wp-export">导出 PDF</button>
       <input class="wp-agent-q" type="text" maxlength="500" placeholder="深度分析：例如「这个群谁最有影响力？」" autocomplete="off" spellcheck="false">
       <button class="wp-agent">深度分析</button>
     </section>
@@ -598,6 +600,20 @@ export function openPlus(host) {
     text.focus();
   }
   bgBtn.onclick = openBackgroundEditor;
+  const exportBtn = get(".wp-export");
+  exportBtn.onclick = () => {
+    if (!ctx?.messages.length) return progress("请先完成本时段分析，再导出 PDF。");
+    run(async signal => {
+      progress("正在生成 PDF 版面…（本地排版，无模型调用）");
+      const payload = buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
+        ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
+        hasBackground:!!background});
+      if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
+      const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
+        fileName:payload.fileName});
+      progress(result?.saved ? "PDF 已导出："+result.path : "已取消导出。");
+    });
+  };
   stop.onclick = async ()=>{
     if (stopping) return;
     stopping = true;
