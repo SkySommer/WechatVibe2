@@ -188,19 +188,26 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       const sheet = new BrowserWindow({
         show: false, frame: false, disableAutoHideCursor: true,
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
-          javascript: false, images: false },
+          javascript: false },
       });
+      // Electron 44 removed webContents.setContent; the report goes through a
+      // temp file + loadFile instead (data: URLs cap out far below the payload cap).
+      const tempHtml = path.join(app.getPath("temp"),
+        `wechatvibe-report-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.html`);
+      await fs.promises.writeFile(tempHtml, payload.html, "utf8");
       try {
-        await sheet.webContents.setContent(payload.html, { baseURL: "about:blank" });
+        await sheet.webContents.loadFile(tempHtml);
         const pdf = await sheet.webContents.printToPDF({
           landscape: true, printBackground: true, preferCSSPageSize: true, pageSize: "A4",
           margins: { top: 0, bottom: 0, left: 0, right: 0 },
         });
         await fs.promises.writeFile(choice.filePath, pdf);
+        // "/Type /Pages" (the page-tree node) must not count as a page.
         return { saved: true, path: choice.filePath,
-          pages: pdf.toString("latin1").split("/Type /Page").length - 1 };
+          pages: (pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || []).length };
       } finally {
         sheet.destroy();
+        fs.promises.unlink(tempHtml).catch(() => {});
       }
     });
 
