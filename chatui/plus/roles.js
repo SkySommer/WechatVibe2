@@ -1,4 +1,5 @@
 // Keep all message references local. The model may only choose an index in its sample.
+import {analysisTextOf, stripMentions} from "./mentions.js";
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 const top = (map, n = 3) => Array.from(map).sort((a,b) => b[1]-a[1]).slice(0,n);
 const words = new Intl.Segmenter("zh", {granularity:"word"});
@@ -33,6 +34,10 @@ async function collect(ctx) {
     const p = people.get(m.user);
     if (!p) continue;
     const date = new Date(m.time), hour = date.getHours(), text = (m.text || "").trim();
+    // Addressed @names are interaction data: statistics and samples run on the
+    // precomputed analysis text (pattern + known bare-@ mentions removed), so
+    // "@张三 " never becomes 口癖/高频词/标志性发言.
+    const analysis = analysisTextOf(m);
     p.lines.push(m);
     p.days.add(date.toDateString());
     bump(p.hours,hour);
@@ -53,22 +58,22 @@ async function collect(ctx) {
     if (["表情","sticker","emoji","47"].includes(String(m.type)) || /^\[动画表情\]|^\[表情包\]$/.test(text)) {
       p.stickers++; p.sticker = m; continue;
     }
-    if (!text || /^\[.{1,10}\]$/.test(text)) continue;
-    if (/[？?]/.test(text)) p.questions++;
-    if (/[啊啦吧呀哇呢嘛哦哈呗诶哎][！。~？!?]*$/.test(text)) p.particles++;
-    if (text.length <= 24) bump(p.phrases,text);
-    for (const {isWordLike,segment} of words.segment(text.slice(0,400))) {
+    if (!analysis || /^\[.{1,10}\]$/.test(analysis)) continue;
+    if (/[？?]/.test(analysis)) p.questions++;
+    if (/[啊啦吧呀哇呢嘛哦哈呗诶哎][！。~？!?]*$/.test(analysis)) p.particles++;
+    if (analysis.length <= 24) bump(p.phrases,analysis);
+    for (const {isWordLike,segment} of words.segment(analysis.slice(0,400))) {
       if (isWordLike && segment.length > 1) {
         bump(p.terms,segment);
         bump(totals,segment);
       }
     }
-    if (!p.example || (p.example.text.length < Math.min(60,text.length) && text.length <= 80)) p.example = m;
+    if (!p.example || (analysisTextOf(p.example).length < Math.min(60,analysis.length) && analysis.length <= 80)) p.example = m;
   }
   return [...people.values()].filter(p => p.lines.length).map(p => {
     const {id,name,profile} = p.member, node = nodes.get(id);
     const [phrase,times] = top(p.phrases,1)[0] || [];
-    p.phrase = times >= 2 ? p.lines.find(m => m.text.trim() === phrase) : null;
+    p.phrase = times >= 2 ? p.lines.find(m => analysisTextOf(m) === phrase) : null;
     p.times = times || 0;
     const count = p.lines.length;
     const distinctive = new Map();
@@ -102,17 +107,42 @@ export async function analyze(ctx) {
     result.push(card);
     return false;
   });
+  const cardValid = card => card && clean(card.title) && Array.isArray(card.tags) &&
+    card.tags.filter(t=>clean(t)).length>=3 && clean(card.position) &&
+    clean(card.review) && clean(card.style) && clean(card.role);
+  const askCards = async (group,groupSamples) => {
+    const response = await ctx.ask("roles",rolePrompt,group.map((p,index) => ({
+      index, ...p.info, 样本:groupSamples[index].map(m => analysisTextOf(m).slice(0,120))
+    })));
+    const cards = group.map((p,index) => {
+      const card = response?.cards?.find?.(c => Number(c?.index) === index);
+      return cardValid(card) ? card : null;
+    });
+    if (cards.some(card => !card)) throw Error("人物卡片格式不完整，请重试");
+    return cards;
+  };
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("分析群内角色 "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
-    const samples = batch.map(p => sample(p.lines.filter(m => m.text?.trim()),10));
-    const response = await ctx.ask("roles",rolePrompt,batch.map((p,index) => ({
-      index, ...p.info, 样本:samples[index].map(m => m.text.slice(0,120))
-    })));
+    const samples = batch.map(p => sample(p.lines.filter(m => analysisTextOf(m).trim()),10));
+    let cards;
+    try {
+      cards = await askCards(batch,samples);
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      // One malformed card used to sink the whole batch of five: re-ask each
+      // member alone so a single bad card costs only its own slot.
+      cards = [];
+      for (const [index,p] of batch.entries()) {
+        cards[index] = await askCards([p],[samples[index]]).then(single=>single[0])
+          .catch(error => { if (ctx.signal?.aborted || error?.name==="AbortError") throw error; return null; });
+      }
+    }
     batch.forEach((p,index) => {
-      const card = response?.cards?.find?.(c => Number(c?.index) === index);
-      if (!clean(card?.title) || !Array.isArray(card.tags) || card.tags.filter(t=>clean(t)).length<3 ||
-          !clean(card.position) || !clean(card.review) || !clean(card.style) || !clean(card.role)) throw Error("人物卡片格式不完整，请重试");
+      const card = cards[index];
+      // A member whose card is still malformed after the single retry is
+      // skipped instead of failing everyone; 重新分析 can fill it in later.
+      if (!card) return;
       const pick = typeof card.quote === "number" ? card.quote :
         typeof card.quote === "string" && /^\s*\d+\s*$/.test(card.quote) ? Number(card.quote) : null;
       const quote = pick !== null && samples[index][pick];
@@ -122,6 +152,7 @@ export async function analyze(ctx) {
     });
     if (i+5<eligible.length) await ctx.checkpoint?.({cards:result});
   }
+  if (!result.length) throw Error("人物卡片格式不完整，请重试");
   return {cards:result};
 }
 

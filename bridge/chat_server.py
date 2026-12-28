@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
-"""Read-only local chat UI entry point; no WeChat database is opened on import."""
+"""Read-only local chat UI entry point; no WeChat database is opened on import.
+
+Embedded entrypoint: stays importable without its script directory, so the
+sender-identifier strip is defined locally instead of importing mention_text.
+"""
 from __future__ import annotations
 
 import re
+
+IDENTIFIER_PREFIX_RE = re.compile(r"^(?:wxid_[\w-]+|[\w-]+@chatroom)\s*:\s*")
+# Mirrors of mention_text.PAT_NOTICE_RE / PAT_QUOTED_ANYWHERE_RE (this
+# entrypoint stays import-free).
+PAT_NOTICE_RE = re.compile(r'^["“”\'「『【\[][^\n]{1,64}?["”\'」』】\]]拍了拍')
+PAT_QUOTED_ANYWHERE_RE = re.compile(r'拍了拍\s*["“][^"”\n]{1,64}["”]')
 
 
 def _tagged_text(text, tags):
@@ -48,7 +58,11 @@ def classify(message_type, content):
     type_name = (message_type if isinstance(message_type, str) else
                  str(message_type) if isinstance(message_type, int) else "消息")
     text = content if isinstance(content, str) else ""
-    text = re.sub(r"^(?:wxid_[\w-]+|[\w-]+@chatroom)\s*:\s*", "", text.strip())
+    text = IDENTIFIER_PREFIX_RE.sub("", text.strip(), count=1)
+    # 拍一拍 notices are group system events delivered as plain text rows;
+    # they carry no chat content and their sender id points nowhere.
+    if len(text) <= 200 and PAT_NOTICE_RE.match(text):
+        return "system", ""
     if text.startswith(("<msg", "<?xml", "<sysmsg", "<revokemsg")):
         if "<revokemsg" in text:
             return "system", ""
@@ -61,7 +75,12 @@ def classify(message_type, content):
                 return kind, label
         if "<appmsg" in text:
             body = _tagged_text(text, ("title",))
-            return "other", _without_tags(body)[:80] if body is not None else "[应用消息]"
+            title = _without_tags(body)[:80] if body is not None else "[应用消息]"
+            # 拍一拍 notices are appmsg-wrapped with the pat sentence as the
+            # title (sender id points nowhere) — system, never a chat line.
+            if PAT_NOTICE_RE.match(title) or PAT_QUOTED_ANYWHERE_RE.search(title):
+                return "system", ""
+            return "other", IDENTIFIER_PREFIX_RE.sub("", title, count=1)
         return "other", "[消息]"
     if type_name != "文本":
         if "图片" in type_name:

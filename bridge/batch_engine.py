@@ -8,6 +8,7 @@ import uuid
 from collections import deque
 
 from batch_state import BATCH_VERSION, BatchStateStore
+from mention_text import strip_mentions
 from profile_signals import keyword_counts
 from profile_state import empty_state
 
@@ -142,7 +143,10 @@ class BatchEngine:
 
     @staticmethod
     def text_items(items):
-        return [item for item in items if item["kind"] == "text" and item["text"].strip()]
+        # Addressed-only messages ("@张三 " with no real content) carry no
+        # expression to analyse, so they never enter emotion/intent batches.
+        return [item for item in items if item["kind"] == "text"
+                and strip_mentions(item["text"]).strip()]
 
     @staticmethod
     def context(items):

@@ -20,6 +20,7 @@ from backend_contracts import (
     FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
     empty_api_portrait, valid_api_portrait,
 )
+from mention_text import IDENTIFIER_PREFIX_RE, PAT_NOTICE_RE, PAT_QUOTED_ANYWHERE_RE, mention_names
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
 from profile_signals import keyword_counts
@@ -132,7 +133,7 @@ class ResultStore:
                          "id TEXT NOT NULL, sort_seq INTEGER NOT NULL, shard TEXT NOT NULL, local_id INTEGER NOT NULL, "
                          "sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, "
                          "type TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, reply_to TEXT, "
-                         "content_hash TEXT NOT NULL, PRIMARY KEY(account,session,id))")
+                         "content_hash TEXT NOT NULL, mentions TEXT, PRIMARY KEY(account,session,id))")
             conn.execute("CREATE INDEX IF NOT EXISTS group_messages_order_v1 ON group_messages_v1 "
                          "(account,session,sort_seq DESC,shard DESC,local_id DESC)")
             conn.execute("CREATE TABLE IF NOT EXISTS group_message_inventory_v1 (account TEXT NOT NULL, "
@@ -143,10 +144,101 @@ class ResultStore:
                          "session TEXT NOT NULL, source_id TEXT NOT NULL, feature TEXT NOT NULL, "
                          "calls INTEGER NOT NULL, input_tokens INTEGER NOT NULL, "
                          "output_tokens INTEGER NOT NULL, PRIMARY KEY(account,session,source_id,feature))")
+            # Manual member alias mapping (group view). Keyed by the WeChat member
+            # id; user configuration — never cleared by analysis-cache resets.
+            conn.execute("CREATE TABLE IF NOT EXISTS member_alias_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, wxid TEXT NOT NULL, field TEXT NOT NULL, "
+                         "value TEXT NOT NULL, updated_at INTEGER NOT NULL, "
+                         "PRIMARY KEY(account,session,wxid,field))")
             # Full-text retrieval for the analysis queries (agent stage). Chinese has no
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
             table_present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                # Additive standardization migration (runs once, versioned via
+                # PRAGMA user_version so stores already carrying the mentions
+                # column still pick up later repair passes). The separate
+                # addressed-name list is backfilled; historical bodies are only
+                # rewritten where the prefix is a CONFIRMED sender identifier —
+                # the wxid/@chatroom machine convention, or an exact match of
+                # the row's own resolved sender id (custom WeChat ids carry no
+                # wxid_ marker). Mid-text identifiers are real content and are
+                # never touched.
+                self._backup_before_migration()
+                if "group_messages_v1" in table_present:
+                    if "mentions" not in {row[1] for row in conn.execute("PRAGMA table_info(group_messages_v1)")}:
+                        conn.execute("ALTER TABLE group_messages_v1 ADD COLUMN mentions TEXT")
+                    backfill = conn.execute(
+                        "SELECT rowid,text FROM group_messages_v1 WHERE text LIKE '%@%'").fetchall()
+                    conn.executemany(
+                        "UPDATE group_messages_v1 SET mentions=? WHERE rowid=?",
+                        [(json.dumps(mention_names(text), ensure_ascii=False) if text else "[]", rowid)
+                         for rowid, text in backfill])
+                    polluted = conn.execute(
+                        "SELECT rowid,text,type,sender_id,time,reply_to FROM group_messages_v1 "
+                        "WHERE text LIKE 'wxid\\_%' ESCAPE '\\' OR text LIKE '%@chatroom:%' OR "
+                        "(sender_id!='' AND length(text)>length(sender_id)+1 AND "
+                        "substr(text,1,length(sender_id)+1)=sender_id||':')").fetchall()
+                    repairs = []
+                    for rowid, text, type_, sender, when, reply in polluted:
+                        cleaned = IDENTIFIER_PREFIX_RE.sub("", text, count=1).strip()
+                        if sender and cleaned.startswith(sender + ":"):
+                            cleaned = cleaned[len(sender) + 1:].lstrip()
+                        if cleaned == text:
+                            continue
+                        fingerprint = [cleaned, type_, sender, int(when or 0), str(reply or "")]
+                        digest = hashlib.sha256(
+                            json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+                        repairs.append((cleaned, digest, rowid))
+                    if repairs:
+                        conn.executemany("UPDATE group_messages_v1 SET text=?,content_hash=? WHERE rowid=?",
+                                         repairs)
+                        if "group_messages_fts" in table_present:
+                            conn.executemany("UPDATE group_messages_fts SET body=? WHERE rowid=?",
+                                             [(" ".join(cleaned), rowid) for cleaned, _d, rowid in repairs])
+                conn.execute("PRAGMA user_version=1")
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
+                # 拍一拍 notices arrive as plain text rows and used to be counted
+                # as chat content (fake "未知成员" member, junk word frequency).
+                # Reclassify them to system so every consumer excludes them.
+                if "group_messages_v1" in table_present:
+                    self._backup_before_migration()
+                    pats = conn.execute(
+                        "SELECT rowid,text FROM group_messages_v1 "
+                        "WHERE kind='text' AND text LIKE '%拍了拍%'").fetchall()
+                    repairs = [(rowid, text) for rowid, text in pats
+                               if text and PAT_NOTICE_RE.match(text)]
+                    if repairs:
+                        digest = hashlib.sha256(b"system-pat-notice").hexdigest()
+                        conn.executemany(
+                            "UPDATE group_messages_v1 SET kind='system',text='',"
+                            "mentions='[]',content_hash=? WHERE rowid=?",
+                            [(digest, rowid) for rowid, _text in repairs])
+                        if "group_messages_fts" in table_present:
+                            conn.executemany("UPDATE group_messages_fts SET body='' WHERE rowid=?",
+                                             [(rowid,) for rowid, _text in repairs])
+                conn.execute("PRAGMA user_version=2")
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+                # v2 covered plain-text pat rows; appmsg-wrapped pat notices
+                # (composite type 49, title = the pat sentence) still surface
+                # as kind='other' chat lines from a nowhere sender.
+                if "group_messages_v1" in table_present:
+                    pats = conn.execute(
+                        "SELECT rowid,text FROM group_messages_v1 "
+                        "WHERE kind IN ('text','other') AND text LIKE '%拍了拍%'").fetchall()
+                    repairs = [(rowid, text) for rowid, text in pats
+                               if text and len(text) <= 200 and
+                               (PAT_NOTICE_RE.match(text) or PAT_QUOTED_ANYWHERE_RE.search(text))]
+                    if repairs:
+                        digest = hashlib.sha256(b"system-pat-notice").hexdigest()
+                        conn.executemany(
+                            "UPDATE group_messages_v1 SET kind='system',text='',"
+                            "mentions='[]',content_hash=? WHERE rowid=?",
+                            [(digest, rowid) for rowid, _text in repairs])
+                        if "group_messages_fts" in table_present:
+                            conn.executemany("UPDATE group_messages_fts SET body='' WHERE rowid=?",
+                                             [(rowid,) for rowid, _text in repairs])
+                conn.execute("PRAGMA user_version=3")
             if "group_messages_fts" in table_present:
                 self.fts_enabled = True
             else:
@@ -272,6 +364,25 @@ class ResultStore:
             conn.commit()
         finally:
             conn.close()
+
+    def _backup_before_migration(self):
+        """One-time whole-database snapshot ahead of the mentions migration.
+
+        Uses the sqlite backup API so WAL content is included; the file copy
+        alone could miss committed-but-not-checkpointed pages.
+        """
+        backup_path = checked_path(self.path).with_suffix(".pre-mentions.sqlite3")
+        if backup_path.exists():
+            return
+        source = sqlite3.connect(str(self.path), timeout=15)
+        try:
+            destination = sqlite3.connect(str(backup_path))
+            try:
+                source.backup(destination)
+            finally:
+                destination.close()
+        finally:
+            source.close()
 
     def items(self, account, user, version, member=None):
         with self.connect() as conn:
@@ -878,7 +989,26 @@ class ResultStore:
         return self.cipher.loads(row[0]) if row else None
 
     _GROUP_MESSAGE_FIELDS = ("id", "_sort", "senderId", "senderName", "kind", "type",
-                             "text", "time", "replyToUser")
+                             "text", "time", "replyToUser", "mentions")
+
+    @staticmethod
+    def _mentions_json(value):
+        names = value if isinstance(value, list) else []
+        cleaned = []
+        for name in names:
+            if isinstance(name, str) and name.strip():
+                trimmed = str(name).strip()[:80]
+                if trimmed not in cleaned:
+                    cleaned.append(trimmed)
+        return json.dumps(cleaned, ensure_ascii=False)
+
+    @staticmethod
+    def _mentions_list(value):
+        try:
+            names = json.loads(value) if value else []
+        except (TypeError, ValueError):
+            return []
+        return [str(name) for name in names] if isinstance(names, list) else []
 
     def group_messages_put(self, account, session, rows, *, conn=None):
         """Insert standardized rows into the shared message layer.
@@ -898,13 +1028,17 @@ class ResultStore:
             fingerprint = [text, str(row.get("type") or ""), str(row.get("senderId") or ""),
                            int(row.get("time") or 0), str(row.get("replyToUser") or "")]
             digest = hashlib.sha256(json.dumps(fingerprint, ensure_ascii=False).encode("utf-8")).hexdigest()
+            mentions = self._mentions_json(row.get("mentions") if row.get("mentions") is not None
+                                           else mention_names(text))
             cursor = conn.execute(
-                "INSERT OR IGNORE INTO group_messages_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO group_messages_v1 (account,session,id,sort_seq,shard,local_id,"
+                "sender_id,sender_name,kind,type,text,time,reply_to,content_hash,mentions) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (account, session, row["id"], int(sort[0] if len(sort) > 0 and sort[0] else 0),
                  str(sort[1]) if len(sort) > 1 else "", int(sort[2]) if len(sort) > 2 and sort[2] else 0,
                  str(row.get("senderId") or ""), str(row.get("senderName") or ""),
                  str(row.get("kind") or "other"), str(row.get("type") or ""), text,
-                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest))
+                 int(row.get("time") or 0), str(row.get("replyToUser") or "") or None, digest, mentions))
             if cursor.rowcount and self.fts_enabled:
                 conn.execute("INSERT INTO group_messages_fts(rowid,body) VALUES (?,?)",
                              (cursor.lastrowid, " ".join(text)))
@@ -917,7 +1051,7 @@ class ResultStore:
         rows = []
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to "
+                "SELECT id,sort_seq,shard,local_id,sender_id,sender_name,kind,type,text,time,reply_to,mentions "
                 "FROM group_messages_v1 WHERE account=? AND session=? AND time>=? AND time<=? "
                 "ORDER BY sort_seq,shard,local_id",
                 (account, session, int(bounds[0]), int(bounds[1]))).fetchall()
@@ -928,6 +1062,7 @@ class ResultStore:
                        "type": row[7], "text": row[8], "time": row[9]}
             if row[10]:
                 message["replyToUser"] = row[10]
+            message["mentions"] = self._mentions_list(row[11]) if len(row) > 11 else []
             messages.append(message)
         chunks = [messages[start:start + page_size] for start in range(0, len(messages), page_size)]
         return chunks[::-1]
@@ -938,6 +1073,50 @@ class ResultStore:
                 return self.group_messages_count(account, session, conn=owned)
         return conn.execute("SELECT COUNT(*) FROM group_messages_v1 WHERE account=? AND session=?",
                             (account, session)).fetchone()[0]
+
+    _ALIAS_FIELDS = ("atName", "chatName", "reportName")
+
+    def member_alias_list(self, account, session):
+        """Manual member alias mapping: {wxid: {atName?, chatName?, reportName?}}."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT wxid,field,value FROM member_alias_v1 "
+                                "WHERE account=? AND session=?", (account, session)).fetchall()
+        result = {}
+        for wxid, field, value in rows:
+            if field in self._ALIAS_FIELDS:
+                result.setdefault(wxid, {})[field] = value
+        return result
+
+    def member_alias_save(self, account, session, entries):
+        """Upsert alias fields; an empty string clears the field back to defaults."""
+        if not isinstance(entries, list) or len(entries) > 2000:
+            raise ValueError("invalid alias entries")
+        payload = []
+        now = int(time.time() * 1000)
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"].strip():
+                raise ValueError("invalid alias entry")
+            wxid = entry["id"].strip()
+            for field in self._ALIAS_FIELDS:
+                value = entry.get(field)
+                if value is None:
+                    continue
+                if not isinstance(value, str) or len(value) > 200:
+                    raise ValueError("invalid alias value")
+                value = value.strip()
+                if value:
+                    payload.append((account, session, wxid, field, value, now))
+                else:
+                    payload.append((account, session, wxid, field, "", now))
+        with self.connect() as conn:
+            for account_, session_, wxid, field, value, updated in payload:
+                if value:
+                    conn.execute("INSERT OR REPLACE INTO member_alias_v1 VALUES (?,?,?,?,?,?)",
+                                 (account_, session_, wxid, field, value, updated))
+                else:
+                    conn.execute("DELETE FROM member_alias_v1 WHERE account=? AND session=? "
+                                 "AND wxid=? AND field=?", (account_, session_, wxid, field))
+        return self.member_alias_list(account, session)
 
     def group_message_inventory_save(self, account, session, highwater, *, conn=None):
         if conn is None:
@@ -981,12 +1160,15 @@ class ResultStore:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT m.id,m.sort_seq,m.shard,m.local_id,m.sender_id,m.sender_name,m.kind,"
-                "m.type,m.text,m.time,m.reply_to " + joined +
+                "m.type,m.text,m.time,m.reply_to,m.mentions " + joined +
                 " WHERE " + " AND ".join(filters) + " ORDER BY m.sort_seq DESC LIMIT ?",
                 params).fetchall()
         return [{"id": row[0], "_sort": [row[1], row[2], row[3]], "senderId": row[4],
                  "senderName": row[5], "kind": row[6], "type": row[7], "text": row[8],
-                 "time": row[9], **({"replyToUser": row[10]} if row[10] else {})} for row in rows]
+                 "time": row[9],
+                 **({"replyToUser": row[10]} if row[10] else {}),
+                 "mentions": self._mentions_list(row[11]) if len(row) > 11 else []}
+                for row in rows]
 
     def group_member_aggregates(self, account, session, bounds=None, limit=500):
         """SQL-side per-member preprocessing: counts, kinds, first/last, hour histogram."""

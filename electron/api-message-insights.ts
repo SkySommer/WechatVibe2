@@ -9,6 +9,7 @@ import {
   charCount, decodeJsonOutput, inputError, outputError, validId,
 } from "./api-analysis-json";
 import { insightStream } from "./api-insight-stream";
+import { stripMentionTokens } from "./mention-text";
 
 /** Complementary affect views. Any field may be omitted when it has no evidence. */
 export interface ApiAffect {
@@ -108,7 +109,11 @@ function prepare(input: ApiInsightInput): {
     const index = byId.get(id);
     if (index === undefined || input.messages[index]!.sender !== "OTHER") inputError();
     const target = input.messages[index]!;
-    if (!target.text.trim()) {
+    // Labeling runs on the analysis text: addressed @names are interaction
+    // data, so mention-only messages are "insufficient" and mixed messages
+    // label only their real content.
+    const analysisText = stripMentionTokens(target.text);
+    if (!analysisText.trim()) {
       emptyIds.add(id);
       continue;
     }
@@ -117,7 +122,7 @@ function prepare(input: ApiInsightInput): {
     sentCharacters += charCount(target.text) + charCount(target.portraitContext || "");
     for (const message of context) sentCharacters += charCount(message.text);
     if (sentCharacters > MAX_CHAT_CHARACTERS) inputError();
-    windows.push({ target: { id, text: target.text,
+    windows.push({ target: { id, text: analysisText,
       ...(target.portraitContext ? { portraitContext: target.portraitContext } : {}) }, context });
     eligibleIds.push(id);
   }

@@ -36,6 +36,7 @@ credentials*.json
 .gemini/
 .vscode/
 .idea/
+.prompt/
 AGENTS.md
 CURRENT_TASKS.md
 *_RESULT.md

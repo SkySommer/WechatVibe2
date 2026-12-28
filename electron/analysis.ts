@@ -40,6 +40,7 @@ import { renderOptions } from "./laya/questions";
 import { CATALOG_VERSION, routeEmotion, routeIntent } from "./laya/catalog";
 import { GENERAL_LABEL_SCHEMA, generalIntentQuestion, generalIntentScores } from "./laya/general-intent";
 import { generateFineMessageInsight } from "./local-message-insights";
+import { stripMentionTokens } from "./mention-text";
 import { groundedIntentWithContext, type GroundedIntent } from "./laya/grounded-intent";
 import { classifyNextReply, REPLY_FORECAST_QUESTION, type ReplyForecastCandidate, type ForecastBudget } from "./laya/forecast";
 import { MBTI_QUESTION_VERSION, PERSONALITY_QUESTIONS, personalityEvidenceFromAnswers, type PersonalityEvidence } from "./laya/personality";
@@ -579,6 +580,9 @@ function fineContextHint(messages: readonly Message[], index: number): string {
 async function classifyMessage(engine: AnalysisEngine, state: State, side: Message["side"], targetText: string,
   _batchIndependentExpression = false, hasPortrait = false, messageLabelsOnly = false,
   contextHint = ""): Promise<CachedMessageAnalysis> {
+  // Addressed @names are interaction data, not chat content — labeling runs on
+  // the analysis text so "@张三 " never becomes an emotion/intent signal.
+  targetText = stripMentionTokens(targetText);
   const predictForState = (questions: Record<string, Question>) =>
     predictChecked(engine, state, questions, hasPortrait);
   if (messageLabelsOnly) {

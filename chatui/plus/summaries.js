@@ -2,6 +2,7 @@
 // per window — content plus the sample indices that evidence it, so layer 3 can
 // trace every claim back to concrete messages.
 import {memberKey, clean, sample, stats} from "./roles.js";
+import {analysisTextOf} from "./mentions.js";
 
 const instruction = `按成员给出的统计与编号样本，为每人写一段不超过120字的简体中文阶段性摘要：主要讨论内容、表达与情绪特点、与其他成员的互动。只基于材料，不虚构，不推断现实关系，材料不足就如实从简。返回 {"summaries":[{"index":0,"content":"摘要","evidence":[0,2]}]}。index 与输入顺序一致，evidence 是最能支撑该摘要的样本下标（从0开始，最多3个）。`;
 export const revision = instruction;
@@ -18,9 +19,9 @@ export async function analyze(ctx) {
   for (let i=0;i<eligible.length;i+=5) {
     ctx.progress("成员阶段摘要 · "+(i+1)+" / "+eligible.length);
     const batch = eligible.slice(i,i+5);
-    const samples = batch.map(p => sample(p.lines.filter(m => m.text?.trim()),10));
+    const samples = batch.map(p => sample(p.lines.filter(m => analysisTextOf(m).trim()),10));
     const response = await ctx.ask("member_summaries", instruction, batch.map((p,index)=>({
-      index, ...p.info, 样本:samples[index].map(m=>m.text.slice(0,120))
+      index, ...p.info, 样本:samples[index].map(m=>analysisTextOf(m).slice(0,120))
     })));
     if (!Array.isArray(response?.summaries) || response.summaries.length !== batch.length ||
       response.summaries.some(s=>!clean(s?.content))) throw Error("成员摘要格式不完整，请重试");

@@ -31,7 +31,7 @@ BRIDGE = (
     "api_pool.py", "guidance_contracts.py",
     "analysis_server.ts", "batch_engine.py",
     "batch_state.py", "cache_source.py", "chat_server.py", "data_root_source.py", "history_browser.py",
-    "instance_identity.py", "live_source.py", "model_source.py", "model_bundle.py",
+    "instance_identity.py", "live_source.py", "mention_text.py", "model_source.py", "model_bundle.py",
     "local_model_source.py", "model_install.py", "profile_signals.py", "profile_state.py",
     "backend_contracts.py", "backend_service.py", "message_results.py", "message_contracts.py",
     "message_input.py", "portrait_contracts.py", "api_tasks.py", "node_analysis.py",
@@ -68,7 +68,7 @@ PUBLIC_FILES = (
     "chatui/plus/index.js", "chatui/plus/resume.js", "chatui/plus/worker.js", "chatui/plus/base.css",
     "chatui/plus/network.js", "chatui/plus/network.css", "chatui/plus/topics.js",
     "chatui/plus/topics.css", "chatui/plus/roles.js", "chatui/plus/fun.js", "chatui/plus/cards.css",
-    "chatui/plus/summaries.js",
+    "chatui/plus/summaries.js", "chatui/plus/mentions.js",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "chatui/index.html",
     "chatui/app.js", "chatui/message-labels.js", "chatui/message-insight-adapters.js", "chatui/view-state.js", "chatui/style.css", "chatui/kaomoji.js",
     "chatui/data/analysis-catalog.json", "chatui/assets/wechatvibe-icon.png",
@@ -76,7 +76,7 @@ PUBLIC_FILES = (
     "electron/model-connectors.ts", "electron/api-insights.ts", "electron/api-guidance.ts", "electron/api-reply-options.ts",
     "electron/api-message-insights.ts", "electron/api-insight-stream.ts", "electron/api-portrait.ts", "electron/api-portrait-evidence.ts", "electron/api-analysis-json.ts",
     "electron/api-portrait-classifier.ts",
-    "electron/local-message-insights.ts",
+    "electron/local-message-insights.ts", "electron/mention-text.ts",
     "electron/advisor-runtime.ts", "chatui/advisor.js", "chatui/advisor.css",
     "chatui/advisor-frame.html", "chatui/advisor-frame.js", "chatui/advisor-ui-bundle.js",
     "chatui/advisor-steps.js",
@@ -183,24 +183,42 @@ _LOCAL_IMPORT = re.compile(
 
 
 def client_local_imports(source: Path) -> set[str]:
-    """Local specifiers referenced by staged client JS (static and dynamic)."""
+    """Local files referenced by staged client JS/TS (static and dynamic).
+
+    TypeScript specifiers omit the extension, so each specifier resolves
+    through the same candidate order esbuild/tsx uses: exact path, ``.ts``,
+    ``.js``, then the directory index modules.
+    """
     found: set[str] = set()
     for relative in PUBLIC_FILES:
         path = source / relative
-        if Path(relative).suffix != ".js" or not path.is_file():
+        if Path(relative).suffix not in (".js", ".ts") or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
         for match in _LOCAL_IMPORT.finditer(text):
             spec = next(part for part in match.groups() if part)
-            found.add(posixpath.normpath(posixpath.join(Path(relative).parent.as_posix(), spec)))
+            base = posixpath.normpath(posixpath.join(Path(relative).parent.as_posix(), spec))
+            for candidate in (base, base + ".ts", base + ".js",
+                              posixpath.join(base, "index.ts"), posixpath.join(base, "index.js")):
+                if (source / candidate).is_file():
+                    found.add(candidate)
+                    break
     return found
 
 
-def client_stage_gaps(source: Path) -> set[str]:
-    """Staged-JS local imports that the allowlist does not cover."""
+def _staged_paths() -> set[str]:
     staged = {Path(item).as_posix() for item in PUBLIC_FILES}
-    return {name for name in client_local_imports(source)
-            if name not in staged and (source / name).is_file()}
+    staged |= {posixpath.join("electron", "laya", name) for name in LAYA}
+    staged |= {posixpath.join("bridge", name) for name in BRIDGE}
+    staged |= {posixpath.join("scripts", name) for name in SCRIPTS}
+    staged |= {posixpath.join("native-reader", "wr", name) for name in NATIVE_READER}
+    return staged
+
+
+def client_stage_gaps(source: Path) -> set[str]:
+    """Staged JS/TS local imports that the staging allowlist does not cover."""
+    staged = _staged_paths()
+    return {name for name in client_local_imports(source) if name not in staged}
 
 
 def stage_public(source: Path, models: Path, output: Path) -> dict:

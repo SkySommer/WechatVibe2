@@ -76,7 +76,15 @@ def _profiles(store, scope, source, version):
             except (PayloadUnreadable, KeyError, AttributeError, ValueError, TypeError):
                 # An unreadable optional portrait cannot invalidate other members.
                 continue
-    return result
+    # Manual report names are display-only overrides: portrait entries are keyed
+    # by the member id (the group entry keeps its session key), so identity never
+    # changes and cached analysis results stay valid.
+    aliases = store.member_alias_list(scope[0], scope[1])
+    renamed = {}
+    for name, profile in result.items():
+        override = (aliases.get(name) or {}).get("reportName")
+        renamed[override or name] = profile
+    return renamed
 
 
 class Snapshots:

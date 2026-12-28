@@ -47,6 +47,36 @@ test("角色卡片不接受捏造原话或越界索引，样本不足时不发�
   await assert.rejects(analyze(ctx),/格式/)
 })
 
+test("整批卡片格式损坏时逐人降级重试，单人失败只损失自己",async()=>{
+  const {analyze}=await roles
+  const names=["甲","乙","丙"]
+  const members=names.map((name,i)=>({id:String(i),name}))
+  const messages=[]
+  names.forEach((name,i)=>{ for(let j=0;j<6;j++) messages.push({id:`${i}-${j}`,user:String(i),
+    time:new Date(2026,2,1,0,i,j).getTime(),text:`消息${i}${j}`,type:"文本"}) })
+  const calls=[]
+  const ctx={messages,members,network:{nodes:[],pairs:[]},ai:{},progress(){},style:"幽默锐评版",
+    ask:async(key,instruction,batch)=>{
+      calls.push(batch.length)
+      if(batch.length===names.length) return {cards:[{index:0,title:"",tags:[],position:"",review:"",style:"",role:""}]}
+      return {cards:[{index:0,title:"称号",tags:["一","二","三"],position:"位",review:"评",style:"风",role:"用",quote:0}]}
+    }}
+  const {cards}=await analyze(ctx)
+  assert.equal(cards.length,3)
+  assert.ok(cards.every(c=>c.title==="称号"))
+  assert.deepEqual(calls,[3,1,1,1])
+})
+
+test("全部成员单人重试仍失败时保留原有报错",async()=>{
+  const {analyze}=await roles
+  const members=[{id:"a",name:"甲"}]
+  const messages=Array.from({length:6},(_,j)=>({id:String(j),user:"a",
+    time:new Date(2026,2,1,0,j).getTime(),text:`消息${j}`,type:"文本"}))
+  const ctx={messages,members,network:{nodes:[],pairs:[]},ai:{},progress(){},style:"幽默锐评版",
+    ask:async()=>({cards:[]})}
+  await assert.rejects(analyze(ctx),/格式/)
+})
+
 test("颁奖依据保留原消息，忽略非法经典语录索引，短评复用",async()=>{
   const ctx=fixture()
   const {analyze,awards}=await fun

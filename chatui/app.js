@@ -144,6 +144,8 @@ portraitState.profileSnapshotsRequireRefresh = new Set();
 chatState.view = "chat";
 chatState.generation = 0;
 portraitState.profileGeneration = 0;
+portraitState.aliasUser = null;
+portraitState.aliasByUser = {};
 portraitState.analysisGeneration = 0;
 portraitState.autoIncrementalState = new Map();
 portraitState.activeAnalysisScope = null;
@@ -3477,6 +3479,10 @@ function renderRadar(traits, apiSource = false) {
 }
 function renderMembers(profile) {
   const members = byId("groupMemberTabs");
+  // Manual report names override member display in the portrait strip; the
+  // underlying ids (portrait identity) never change.
+  const aliases = portraitState.aliasByUser || {};
+  const memberLabel = member => aliases[member.id]?.reportName || member.name || member.id;
   const scope = `${chatState.currentUser}\u0000${portraitState.activeMember}`;
   const previousSearch = members.querySelector(".member-search");
   const previousPicker = members.querySelector(".member-picker");
@@ -3505,12 +3511,19 @@ function renderMembers(profile) {
       chatState.view === "persona" && source.sourceId === settingsState.modelSourceSnapshot.sourceId;
     const { openPlus } = await import("./plus/index.js");
     if (!valid()) return;
+    let aliases = {};
+    try {
+      const data = await api("/api/member-alias",{method:"POST",
+        body:JSON.stringify({action:"list",account,user})});
+      aliases = data.aliases || {};
+    } catch { /* Alias management is optional; defaults apply without it. */ }
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
       lightSourceId: source.lightProfileId || undefined,
       lightModel: source.profiles?.find(item => item.id === source.lightProfileId)?.name,
       groupId:user,
+      aliases,
       requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
       start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
       // Stopping an owned task must survive chat/view/model switches, so unlike the
@@ -3542,13 +3555,19 @@ function renderMembers(profile) {
         if (!valid()) throw Error();
         return api("/api/group-agent",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
       },
+      async saveAliases(entries) {
+        if (!valid()) throw Error();
+        const data = await api("/api/member-alias",{method:"POST",
+          body:JSON.stringify({action:"save",account,user,entries})});
+        return data.aliases || {};
+      },
       locate(cursor,id) {
         if (valid()) { switchView("chat"); void jumpToHistory(cursor,id); }
       }
     });
   };
   members.appendChild(plus);
-  if (portraitState.activeMember) members.appendChild(element("span", "member-current", portraitState.groupMembers.find(item => item.id === portraitState.activeMember)?.name || profile.name || portraitState.activeMember));
+  if (portraitState.activeMember) members.appendChild(element("span", "member-current", memberLabel(portraitState.groupMembers.find(item => item.id === portraitState.activeMember) || {}) || profile.name || portraitState.activeMember));
   const picker = element("div", "member-picker");
   const trigger = element("button", "member-picker-trigger", "选择成员");
   trigger.type = "button";
@@ -3574,7 +3593,7 @@ function renderMembers(profile) {
     picker.dataset.page = String(page);
     list.replaceChildren();
     for (const member of filtered.slice(page * 6, page * 6 + 6)) {
-      const option = element("button", `member-option${member.id === portraitState.activeMember ? " active" : ""}`, member.name || member.id);
+      const option = element("button", `member-option${member.id === portraitState.activeMember ? " active" : ""}`, memberLabel(member));
       option.type = "button";
       option.addEventListener("click", () => { closeMemberPicker(); void loadProfile(member.id); });
       list.appendChild(option);
@@ -4145,6 +4164,20 @@ async function loadProfile(member = "", retry = false) {
   const cachedOnly = user.endsWith("@chatroom") && !conversationAnalysisRequested(user);
   if (cachedOnly && ["stopping","plus"].includes(chatState.groupTasks.get(user))) return;
   const key = profileCacheKey(account, user, member);
+  if (chatState.sessions.get(user)?.isGroup && portraitState.aliasUser !== user) {
+    // Manual report names are optional display config; load once per group and
+    // refresh the member strip when it arrives.
+    portraitState.aliasUser = user;
+    portraitState.aliasByUser = {};
+    try {
+      void Promise.resolve(api("/api/member-alias", { method: "POST", body: JSON.stringify({ action: "list", account, user }) }))
+        .then(data => {
+          portraitState.aliasByUser = data?.aliases || {};
+          if (chatState.view === "persona" && chatState.currentUser === user) renderMembers({ isGroup: true });
+        })
+        .catch(() => { /* Defaults apply without the alias service. */ });
+    } catch { /* Defaults apply without the alias service. */ }
+  }
   const previousMember = portraitState.activeMember;
   portraitState.activeMember = member;
   if (chatState.sessions.get(user)?.isGroup) rememberProfileMember(account, user, member);
