@@ -14,6 +14,10 @@ import re
 
 MENTION_TOKEN_RE = re.compile(r"@([^@\u2005\u2006\n]{1,80}?)[\u2005\u2006]")
 IDENTIFIER_PREFIX_RE = re.compile(r"^(?:wxid_[\w-]+|[\w-]+@chatroom)\s*:\s*")
+# 拍一拍 notices reach the database as plain text ("A"拍了拍"B"的…). They are
+# group system notices, never chat content — quoted-name prefix is required so
+# a real sentence like 我拍了拍狗 stays chat.
+PAT_NOTICE_RE = re.compile(r'^["“”\'「『【\[][^\n]{1,64}?["”\'」』】\]]拍了拍')
 
 
 def mention_spans(text):

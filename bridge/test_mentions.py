@@ -65,6 +65,13 @@ class MentionClassifyTests(unittest.TestCase):
                   "<refermsg><chatusr>b</chatusr></refermsg></appmsg></msg>")
         self.assertEqual(classify("引用", quoted), ("other", "转发说明"))
 
+    def test_pat_notices_are_system_messages(self):
+        self.assertEqual(classify("文本", "“王昊坤”拍了拍“POP”的核弹[炸弹]"), ("system", ""))
+        self.assertEqual(classify("文本", '"王昊坤"拍了拍"POP"'), ("system", ""))
+        # 真实聊天里的“拍了拍”句式不受影响。
+        self.assertEqual(classify("文本", "我刚才拍了拍狗，好可爱"), ("text", "我刚才拍了拍狗，好可爱"))
+        self.assertEqual(classify("文本", "这本书讲了拍一拍功能的历史"), ("text", "这本书讲了拍一拍功能的历史"))
+
 
 class MentionRenderTests(unittest.TestCase):
     def test_render_row_emits_mentions_for_text_only(self):
@@ -171,7 +178,27 @@ class MentionStoreTests(unittest.TestCase):
         self.assertEqual(by_id["m1"]["text"], "今天天气不错")
         self.assertEqual(by_id["m2"]["text"], "别人的 tbono1: 前缀是内容")
         with reopened.connect() as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
+
+    def test_pat_notice_migration_reclassifies_cached_rows(self):
+        """user_version=1 的库升级：拍一拍缓存行重分类为系统通知并清出全文索引。"""
+        pat_store = self.path.with_name("pat.sqlite3")
+        store = ResultStore(pat_store)
+        store.group_messages_put("a", "g@chatroom", [
+            {"id": "p1", "_sort": [1, "0.db", 1], "senderId": "", "senderName": "",
+             "kind": "text", "type": "文本", "text": "“王昊坤”拍了拍“POP”的核弹[炸弹]", "time": 1000},
+            {"id": "p2", "_sort": [2, "0.db", 2], "senderId": "wxid_b", "senderName": "李四",
+             "kind": "text", "type": "文本", "text": "我刚才拍了拍狗，好可爱", "time": 2000}])
+        with store.connect() as conn:
+            conn.execute("PRAGMA user_version=1")
+        reopened = ResultStore(pat_store)
+        page = reopened.group_messages_window("a", "g@chatroom", [0, 10 ** 12])[0]
+        by_id = {m["id"]: m for m in page}
+        self.assertEqual((by_id["p1"]["kind"], by_id["p1"]["text"]), ("system", ""))
+        self.assertEqual(by_id["p2"]["text"], "我刚才拍了拍狗，好可爱")
+        self.assertEqual(reopened.group_messages_search("a", "g@chatroom", "核弹"), [])
+        with reopened.connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
 
     def test_legacy_repair_single_polluted_message_contract(self):
         """合成旧缓存副本：一条消息同时含错误 ID 与 @昵称，修复后各验收点成立。"""

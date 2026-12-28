@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 
 IDENTIFIER_PREFIX_RE = re.compile(r"^(?:wxid_[\w-]+|[\w-]+@chatroom)\s*:\s*")
+# Mirror of mention_text.PAT_NOTICE_RE (this entrypoint stays import-free).
+PAT_NOTICE_RE = re.compile(r'^["“”\'「『【\[][^\n]{1,64}?["”\'」』】\]]拍了拍')
 
 
 def _tagged_text(text, tags):
@@ -55,6 +57,10 @@ def classify(message_type, content):
                  str(message_type) if isinstance(message_type, int) else "消息")
     text = content if isinstance(content, str) else ""
     text = IDENTIFIER_PREFIX_RE.sub("", text.strip(), count=1)
+    # 拍一拍 notices are group system events delivered as plain text rows;
+    # they carry no chat content and their sender id points nowhere.
+    if len(text) <= 200 and PAT_NOTICE_RE.match(text):
+        return "system", ""
     if text.startswith(("<msg", "<?xml", "<sysmsg", "<revokemsg")):
         if "<revokemsg" in text:
             return "system", ""
