@@ -20,7 +20,7 @@ from backend_contracts import (
     FINE_LABEL_SCHEMA, LOCAL_SOURCE_ID, ROOT, SHARED_GROUP_SOURCE,
     empty_api_portrait, valid_api_portrait,
 )
-from mention_text import IDENTIFIER_PREFIX_RE, PAT_NOTICE_RE, mention_names
+from mention_text import IDENTIFIER_PREFIX_RE, PAT_NOTICE_RE, PAT_QUOTED_ANYWHERE_RE, mention_names
 from portrait_contracts import (empty_portrait_evidence, portrait_synthesis_fingerprint,
                                 valid_mbti_basis, valid_portrait_evidence, valid_synthesis_fingerprint)
 from profile_signals import keyword_counts
@@ -218,6 +218,27 @@ class ResultStore:
                             conn.executemany("UPDATE group_messages_fts SET body='' WHERE rowid=?",
                                              [(rowid,) for rowid, _text in repairs])
                 conn.execute("PRAGMA user_version=2")
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+                # v2 covered plain-text pat rows; appmsg-wrapped pat notices
+                # (composite type 49, title = the pat sentence) still surface
+                # as kind='other' chat lines from a nowhere sender.
+                if "group_messages_v1" in table_present:
+                    pats = conn.execute(
+                        "SELECT rowid,text FROM group_messages_v1 "
+                        "WHERE kind IN ('text','other') AND text LIKE '%拍了拍%'").fetchall()
+                    repairs = [(rowid, text) for rowid, text in pats
+                               if text and len(text) <= 200 and
+                               (PAT_NOTICE_RE.match(text) or PAT_QUOTED_ANYWHERE_RE.search(text))]
+                    if repairs:
+                        digest = hashlib.sha256(b"system-pat-notice").hexdigest()
+                        conn.executemany(
+                            "UPDATE group_messages_v1 SET kind='system',text='',"
+                            "mentions='[]',content_hash=? WHERE rowid=?",
+                            [(digest, rowid) for rowid, _text in repairs])
+                        if "group_messages_fts" in table_present:
+                            conn.executemany("UPDATE group_messages_fts SET body='' WHERE rowid=?",
+                                             [(rowid,) for rowid, _text in repairs])
+                conn.execute("PRAGMA user_version=3")
             if "group_messages_fts" in table_present:
                 self.fts_enabled = True
             else:

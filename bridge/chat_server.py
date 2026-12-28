@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 
 IDENTIFIER_PREFIX_RE = re.compile(r"^(?:wxid_[\w-]+|[\w-]+@chatroom)\s*:\s*")
-# Mirror of mention_text.PAT_NOTICE_RE (this entrypoint stays import-free).
+# Mirrors of mention_text.PAT_NOTICE_RE / PAT_QUOTED_ANYWHERE_RE (this
+# entrypoint stays import-free).
 PAT_NOTICE_RE = re.compile(r'^["“”\'「『【\[][^\n]{1,64}?["”\'」』】\]]拍了拍')
+PAT_QUOTED_ANYWHERE_RE = re.compile(r'拍了拍\s*["“][^"”\n]{1,64}["”]')
 
 
 def _tagged_text(text, tags):
@@ -74,6 +76,10 @@ def classify(message_type, content):
         if "<appmsg" in text:
             body = _tagged_text(text, ("title",))
             title = _without_tags(body)[:80] if body is not None else "[应用消息]"
+            # 拍一拍 notices are appmsg-wrapped with the pat sentence as the
+            # title (sender id points nowhere) — system, never a chat line.
+            if PAT_NOTICE_RE.match(title) or PAT_QUOTED_ANYWHERE_RE.search(title):
+                return "system", ""
             return "other", IDENTIFIER_PREFIX_RE.sub("", title, count=1)
         return "other", "[消息]"
     if type_name != "文本":
