@@ -49,7 +49,7 @@ from guidance_contracts import (GUIDANCE_CONTEXT_CHARACTERS, GUIDANCE_DRAFT_MAX,
                                 GUIDANCE_SCENARIOS, GUIDANCE_SUMMARY_CONTEXT_MAX,
                                 GUIDANCE_WINDOW_MESSAGES, MAX_SUBTEXTS, guidance_scope,
                                 REPLY_OPTIONS_REVISION, normalize_guidance, normalize_reply_options)
-from history_browser import browse as browse_history, saved_results as saved_history_results, search as search_history
+from history_browser import browse as browse_history, saved_results as saved_history_results, search as search_history, span as span_history
 from message_results import validate_fine_result, validate_portrait_result
 from model_source import (LOCAL_SOURCE_ID, ModelSourceStore, ModelSourceUnavailable,
                           connection_values, profile_name)
@@ -3307,6 +3307,15 @@ class Backend:
                 "messages": [{key: value for key, value in item.items() if not key.startswith("_")}
                              for item in page["messages"]],
                 "hasMore": page["hasMore"], "nextCursor": page["nextCursor"]}
+
+    def history_range(self, requested_account, user):
+        """Earliest/latest message times of one chat (annual year picker)."""
+        account, workdir, _store = self._scoped_identity()
+        if requested_account != account:
+            raise AccountChangedError()
+        span = span_history(self.source, account, user)
+        self._assert_scope((account, workdir))
+        return {"account": account, "user": user, "min": span["min"], "max": span["max"]}
 
     @staticmethod
     def _forecast_fingerprint(account, workdir, user, version, draft, window):

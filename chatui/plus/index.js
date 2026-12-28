@@ -3,19 +3,20 @@ import {el} from "./roles.js";
 import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
+import * as annual from "./annual.js";
 import * as summaries from "./summaries.js";
 import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
-const tabs = {network,roles,topics,fun};
+const tabs = {network,roles,topics,fun,annual};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
   [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
 versions.member_summaries = summaries.revision + "/" + summaries.analyze.toString();
-const labels = ["关系网络","群内角色","话题热点","趣味分析"];
+const labels = ["关系网络","群内角色","话题热点","趣味分析","年度总结"];
 // High-volume batches may run on the configured light model; its checkpoints and
 // cache identity follow the light source, so heavy-model switches keep them.
-const lightKeys = new Set(["topics-v1","member_summaries"]);
+const lightKeys = new Set(["topics-v1","member_summaries","annual-month-v1"]);
 const day = date => new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
 
 export function openPlus(host) {
@@ -83,7 +84,7 @@ export function openPlus(host) {
     const meta = get(".wp-meta");
     if (!meta) return;
     const names = Object.keys(saved.ai || {});
-    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味"};
+    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味",annual:"年度"};
     const cached = names.length ? names.map(name=>label[name]||name).join("/")+ " 已有缓存" : "暂无 AI 缓存";
     const usage = (saved.usage || []).reduce((sum,row)=>({calls:sum.calls+row.calls,
       in:sum.in+row.inputTokens, out:sum.out+row.outputTokens}), {calls:0,in:0,out:0});
@@ -145,14 +146,19 @@ export function openPlus(host) {
     for (const [name,record] of Object.entries(saved.ai || {})) {
       if (!compatible(record,stats)) continue;
       records[name] = record;
-      if (name==="topics" || name==="roles" || (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
+      if (name==="topics" || name==="roles" || name==="annual" ||
+          (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
     }
     const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile,
       name:aliasMap[m.id]?.reportName || m.name}));
-    ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],locate(id) {
-      const row = stats.messages.find(m=>m.id===id);
-      if (row) { dialog.close(); host.locate(row.cursor,id); }
-    }};
+    ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],
+      yearLabel:start.value.slice(0,4)+"年度",
+      setRange(startDate,endDate) { start.value = startDate; end.value = endDate; load(false); },
+      historyRange: host.historyRange,
+      locate(id) {
+        const row = stats.messages.find(m=>m.id===id);
+        if (row) { dialog.close(); host.locate(row.cursor,id); }
+      }};
     range = start.value+" 至 "+end.value;
     ready();
     await refresh();

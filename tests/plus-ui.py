@@ -1,5 +1,6 @@
 """Run with Python Playwright and Chromium. Never connects to a running client."""
 import sys
+from datetime import date
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -117,6 +118,8 @@ with sync_playwright() as p:
         const api=async(path,opts,signal)=>{
           if(path.startsWith('/api/history?')) { reads++; return {account:"test",user:"g@chatroom",
             messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]}; }
+          if(path.startsWith('/api/history-range')) return {account:"test",user:"g@chatroom",
+            min:now-400*86400000,max:now};
           if(path==="/api/member-alias"){ window.aliasBodies.push(JSON.parse(opts.body)); throw Error("stub拒绝"); }
           if(path==="/api/group-background"){
             const a=JSON.parse(opts.body);
@@ -212,6 +215,24 @@ with sync_playwright() as p:
     page.get_by_text("已保存（4 字），摘要未生成").wait_for()
     page.locator(".wp-bg-view .wp-agent-close").click()
     page.wait_for_selector(".wp-bg-view",state="hidden")
+    # 年度总结：第五页签，本地概览先行；年份选择器改写日期范围并重新载入缓存。
+    today = date.today().isoformat()
+    page.locator('input[type=date]').last.fill(today)
+    page.locator('input[type=date]').first.fill(today)
+    page.click("[data-load]")
+    page.wait_for_selector(".wp-ai:enabled")
+    page.get_by_text("年度总结",exact=True).click()
+    page.wait_for_selector(".an-board")
+    assert page.locator(".an-tile").count() == 6
+    assert "1 条" in page.inner_text(".an-tiles")
+    page.wait_for_function("document.querySelector('.pt-controls select')?.options.length > 0")
+    page.locator(".pt-controls select").select_option("2025")
+    page.get_by_text("切换到该年").click()
+    assert page.locator('input[type=date]').first.input_value() == "2025-01-01"
+    assert page.locator('input[type=date]').last.input_value() == "2025-12-31"
+    page.get_by_text("等待分析",exact=False).wait_for()
+    page.click("[data-load]")
+    page.get_by_text("该时段暂无记录",exact=False).wait_for()
     # Closing the dialog must stop the owned task even after the visible chat moved away.
     page.evaluate("chatState.currentUser='other@chatroom'")
     page.click("[data-x]")

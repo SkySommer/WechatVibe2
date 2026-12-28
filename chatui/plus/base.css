@@ -1,6 +1,7 @@
 @import "./network.css";
 @import "./cards.css";
 @import "./topics.css";
+@import "./annual.css";
 .wv-plus {
   margin:auto; width:min(1240px,96vw); height:94vh; padding:0;
   max-width:96vw; max-height:94vh; border:1px solid var(--border-color); border-radius:18px;

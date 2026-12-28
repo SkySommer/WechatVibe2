@@ -284,6 +284,9 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                         user_value(query.get("account")), user_value(query.get("user")),
                         query=query.get("q"), day=query.get("date"),
                         before=query.get("before"), limit=integer(query.get("limit"), 50, 100)))
+                if parsed.path == "/api/history-range":
+                    return self.send(200, backend.history_range(
+                        user_value(query.get("account")), user_value(query.get("user"))))
                 if parsed.path == "/api/analysis":
                     # Background readers pass focus=0 so they cannot move the queue's focus
                     # away from the conversation the user is looking at.

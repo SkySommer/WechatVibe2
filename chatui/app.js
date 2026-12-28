@@ -3554,6 +3554,12 @@ function renderMembers(profile) {
         historyResponseValid(page,account,user);
         return page;
       },
+      async historyRange(signal) {
+        const params = new URLSearchParams({account,user});
+        const span = await api("/api/history-range?" + params,{},signal);
+        if (span?.account !== account || span?.user !== user) throw Error("Invalid history response");
+        return span;
+      },
       ask(body,signal) {
         if (!valid()) throw Error();
         return api("/api/group-plus",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
