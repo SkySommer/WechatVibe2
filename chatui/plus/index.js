@@ -331,9 +331,12 @@ export function openPlus(host) {
   }
   sum.onclick = generateSummaries;
   const aliasFields = [["atName","群@昵称"],["chatName","聊天显示名"],["reportName","报告显示名"]];
+  // Partial draft: only fields the user actually touched are recorded, so a
+  // save never clears the untouched fields back on the server (empty string
+  // means "restore default" and is sent only via 恢复默认 or explicit edits).
   const aliasDraft = new Map();
   const setAliasDraft = (id, key, value) => {
-    const current = aliasDraft.get(id) || {atName:"",chatName:"",reportName:""};
+    const current = aliasDraft.get(id) || {};
     current[key] = value;
     aliasDraft.set(id, current);
   };

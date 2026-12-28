@@ -112,9 +112,11 @@ with sync_playwright() as p:
         const conversationAnalysisRequested=()=>running;
         const requestConversationAnalysis=()=>{running=!running;return true};
         const now=Date.now(), windows=new Map();
+        window.aliasBodies=[];
         const api=async(path,opts,signal)=>{
           if(path.startsWith('/api/history?')) { reads++; return {account:"test",user:"g@chatroom",
             messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]}; }
+          if(path==="/api/member-alias"){ window.aliasBodies.push(JSON.parse(opts.body)); throw Error("stub拒绝"); }
           const args=JSON.parse(opts.body);
           if(path==="/api/group-plus/cache"){
             const k=JSON.stringify(args.bounds);
@@ -172,6 +174,12 @@ with sync_playwright() as p:
     page.locator(".wp-alias-row").first.locator("input").first.fill("侠姐")
     page.click(".wp-alias-save")
     page.get_by_text("保存失败",exact=False).wait_for()
+    # 部分草稿契约：只编辑群@昵称时，请求体不得携带未触及的字段（空值=恢复默认）。
+    body = page.evaluate("window.aliasBodies.at(-1)")
+    assert body["action"] == "save"
+    entry = body["entries"][0]
+    assert entry["atName"] == "侠姐"
+    assert "chatName" not in entry and "reportName" not in entry
     page.locator(".wp-alias-row").first.locator(".wp-alias-reset").click()
     assert page.locator(".wp-alias-row").first.locator("input").first.input_value() == ""
     page.locator(".wp-alias-view .wp-agent-close").click()
