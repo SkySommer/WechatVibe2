@@ -26,6 +26,12 @@ class ClassifierCompatibilityTests(unittest.TestCase):
         self.assertEqual(classify("文本", "你好"), ("text", "你好"))
         self.assertEqual(classify("图片", ""), ("image", "[图片]"))
 
+    def test_system_typed_rows_are_never_speech(self):
+        """快照类型为系统消息的行一律归为 system（渲染丢弃），不得变成 any 成员的发言。"""
+        self.assertEqual(classify("系统消息", "你邀请xxx加入了群聊"), ("system", ""))
+        self.assertEqual(classify("系统消息", "xxx 修改群名为 yyy"), ("system", ""))
+        self.assertEqual(classify("系统消息", "<sysmsg><text>x</text></sysmsg>"), ("system", ""))
+
     def test_message_window_batch_survives_numeric_type(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -59,6 +59,11 @@ def classify(message_type, content):
                  str(message_type) if isinstance(message_type, int) else "消息")
     text = content if isinstance(content, str) else ""
     text = IDENTIFIER_PREFIX_RE.sub("", text.strip(), count=1)
+    # Rows the snapshot itself types as system events are never speech, whatever
+    # their body looks like — their sender id usually points nowhere and letting
+    # them through manufactures a phantom 未知成员 in member statistics.
+    if type_name == "系统消息":
+        return "system", ""
     # 拍一拍 notices are group system events delivered as plain text rows;
     # they carry no chat content and their sender id points nowhere.
     if len(text) <= 200 and PAT_NOTICE_RE.match(text):
