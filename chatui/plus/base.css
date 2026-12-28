@@ -75,6 +75,20 @@ body:not(.theme-light) .wp-tools input {color-scheme:dark}
 body:not(.theme-light) .wp-alias-field input,body:not(.theme-light) .wp-alias-search,
 body:not(.theme-light) .wp-alias-batch {color-scheme:dark}
 
+.wp-bg-view {margin:4px 20px 12px; padding:12px 16px; border:1px solid var(--border-color);
+  border-radius:10px; background:var(--bg-bubble-left); font-size:13px; overflow:auto; flex:1; min-height:0}
+.wp-bg-view[hidden] {display:none}
+.wp-bg-head {margin:0 0 8px; font-size:12px; opacity:.75}
+.wp-bg-text {width:100%; box-sizing:border-box; min-height:220px; height:46vh;
+  font:inherit; font-size:12px; color:inherit; line-height:1.6;
+  border:1px solid var(--border-color); border-radius:8px; background:var(--bg-chat); padding:8px 10px; resize:vertical}
+.wp-bg-status {margin:8px 0 0; font-size:12px; opacity:.75}
+.wp-bg-view .wp-agent-close {font:inherit; font-size:12px; color:inherit;
+  border:1px solid var(--border-color); border-radius:8px; background:transparent; padding:4px 10px}
+.wp-bg-view .wp-agent-close:hover {background:var(--bg-session-hover); color:var(--text-main)}
+.wp-bg-view .wp-bg-save {background:#087c58; color:white; border-color:#087c58}
+body:not(.theme-light) .wp-bg-text {color-scheme:dark}
+
 .wv-plus nav button:hover,.wp-tools button:not(.wp-ai):hover {background:var(--bg-session-hover); color:var(--text-main)}
 .wv-plus>header button.current:hover {background:#076c4e; color:white}
 .wp-tools button:disabled {pointer-events:none}

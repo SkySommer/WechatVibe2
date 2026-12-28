@@ -1370,6 +1370,49 @@ class Backend:
             raise ValueError("alias account mismatch")
         return {"aliases": store.member_alias_list(account, str(request["user"]))}
 
+    def group_background_get(self, request):
+        """Per-chat culture background (markdown content + cached summary state)."""
+        if not isinstance(request, dict) or set(request) != {"account", "user"}:
+            raise ValueError("invalid background request")
+        account, _workdir, store = self._scoped_identity()
+        if str(request["account"]) != account:
+            raise ValueError("background account mismatch")
+        saved = store.group_background_get(account, str(request["user"]))
+        return {"background": saved}
+
+    def group_background_save(self, request):
+        """Save background markdown; regenerate the condensed summary when a
+        model is active. A model failure keeps the content saved with the
+        summary cleared — the four-page view offers a retry."""
+        if (not isinstance(request, dict)
+                or not isinstance(request.get("account"), str)
+                or not isinstance(request.get("user"), str)
+                or not isinstance(request.get("content"), str)
+                or set(request) != {"account", "user", "content"}):
+            raise ValueError("invalid background request")
+        account, _workdir, store = self._scoped_identity()
+        if request["account"] != account:
+            raise ValueError("background account mismatch")
+        previous = store.group_background_get(account, str(request["user"]))
+        saved = store.group_background_save(account, str(request["user"]), request["content"])
+        unchanged = bool(previous and previous["digest"] == saved["digest"])
+        summary_error = None
+        if self.active_model_source_mode == "api":
+            try:
+                import group_plus
+                saved = group_plus.summarize_background(self, account, str(request["user"]),
+                                                        request["content"])
+            except Exception as exc:
+                summary_error = str(exc)[:160]
+                if unchanged:
+                    # Content unchanged: the previous condensed summary stays valid.
+                    saved = store.group_background_save(account, str(request["user"]),
+                                                        request["content"], previous.get("summary"),
+                                                        previous.get("summaryDigest"))
+        elif not unchanged:
+            summary_error = "未选择 API 模型，摘要未生成"
+        return {"background": saved, "summaryError": summary_error}
+
     def member_alias_save(self, request):
         """Upsert alias fields; empty string values clear back to defaults."""
         if not isinstance(request, dict) or not isinstance(request.get("entries"), list) \

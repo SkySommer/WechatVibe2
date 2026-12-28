@@ -150,6 +150,14 @@ class ResultStore:
                          "session TEXT NOT NULL, wxid TEXT NOT NULL, field TEXT NOT NULL, "
                          "value TEXT NOT NULL, updated_at INTEGER NOT NULL, "
                          "PRIMARY KEY(account,session,wxid,field))")
+            # Per-chat culture background knowledge (markdown source + cached
+            # condensed summary for batch prompts). User configuration; entering
+            # the digest into batch caches re-runs only affected semantic batches
+            # when the content changes.
+            conn.execute("CREATE TABLE IF NOT EXISTS group_background_v1 (account TEXT NOT NULL, "
+                         "session TEXT NOT NULL, content TEXT NOT NULL, digest TEXT NOT NULL, "
+                         "summary TEXT, summary_digest TEXT, updated_at INTEGER NOT NULL, "
+                         "PRIMARY KEY(account,session))")
             # Full-text retrieval for the analysis queries (agent stage). Chinese has no
             # word boundaries, so rows index one token per character and searches run as
             # quoted phrases; partial Latin substrings are not matched.
@@ -1075,6 +1083,30 @@ class ResultStore:
                             (account, session)).fetchone()[0]
 
     _ALIAS_FIELDS = ("atName", "chatName", "reportName")
+
+    def group_background_get(self, account, session):
+        """Culture background for one chat: {content,digest,summary,summaryDigest} or None."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT content,digest,summary,summary_digest FROM group_background_v1 "
+                               "WHERE account=? AND session=?", (account, session)).fetchone()
+        if not row:
+            return None
+        return {"content": row[0], "digest": row[1], "summary": row[2], "summaryDigest": row[3]}
+
+    def group_background_save(self, account, session, content, summary=None, summary_digest=None):
+        """Store background markdown (summary optional; regenerated when model is available)."""
+        if not isinstance(content, str) or not 1 <= len(content.strip()) <= 60000:
+            raise ValueError("invalid background content")
+        content = content.strip()
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        now = int(time.time() * 1000)
+        with self.connect() as conn:
+            conn.execute("INSERT INTO group_background_v1 VALUES (?,?,?,?,?,?,?) "
+                         "ON CONFLICT(account,session) DO UPDATE SET content=excluded.content, "
+                         "digest=excluded.digest, summary=excluded.summary, "
+                         "summary_digest=excluded.summary_digest, updated_at=excluded.updated_at",
+                         (account, session, content, digest, summary, summary_digest, now))
+        return self.group_background_get(account, session)
 
     def member_alias_list(self, account, session):
         """Manual member alias mapping: {wxid: {atName?, chatName?, reportName?}}."""

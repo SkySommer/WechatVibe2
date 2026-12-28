@@ -113,10 +113,18 @@ with sync_playwright() as p:
         const requestConversationAnalysis=()=>{running=!running;return true};
         const now=Date.now(), windows=new Map();
         window.aliasBodies=[];
+        window.backgroundBodies=[]; window.__bg=null;
         const api=async(path,opts,signal)=>{
           if(path.startsWith('/api/history?')) { reads++; return {account:"test",user:"g@chatroom",
             messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]}; }
           if(path==="/api/member-alias"){ window.aliasBodies.push(JSON.parse(opts.body)); throw Error("stub拒绝"); }
+          if(path==="/api/group-background"){
+            const a=JSON.parse(opts.body);
+            window.backgroundBodies.push(a);
+            if(a.action==="get") return {background:window.__bg};
+            window.__bg={content:a.content,digest:"stub",summary:null};
+            return {background:window.__bg,summaryError:"未选择 API 模型，摘要未生成"};
+          }
           const args=JSON.parse(opts.body);
           if(path==="/api/group-plus/cache"){
             const k=JSON.stringify(args.bounds);
@@ -184,6 +192,26 @@ with sync_playwright() as p:
     assert page.locator(".wp-alias-row").first.locator("input").first.input_value() == ""
     page.locator(".wp-alias-view .wp-agent-close").click()
     page.wait_for_selector(".wp-alias-view",state="hidden")
+    # 群聊背景：空内容拦截、保存请求体契约、本地模式摘要缺失提示、重开后内容持久。
+    page.click(".wp-bg")
+    page.wait_for_selector(".wp-bg-text")
+    page.fill(".wp-bg-text", "")
+    page.click(".wp-bg-save")
+    page.get_by_text("背景内容不能为空").wait_for()
+    page.fill(".wp-bg-text", "背景内容")
+    page.click(".wp-bg-save")
+    page.get_by_text("已保存，但摘要未生成",exact=False).wait_for()
+    body = page.evaluate("window.backgroundBodies.at(-1)")
+    assert body["action"] == "save" and body["content"] == "背景内容"
+    assert body["account"] == "test" and body["user"] == "g@chatroom"
+    page.locator(".wp-bg-view .wp-agent-close").click()
+    page.wait_for_selector(".wp-bg-view",state="hidden")
+    page.click(".wp-bg")
+    page.wait_for_selector(".wp-bg-text")
+    assert page.locator(".wp-bg-text").input_value() == "背景内容"
+    page.get_by_text("已保存（4 字），摘要未生成").wait_for()
+    page.locator(".wp-bg-view .wp-agent-close").click()
+    page.wait_for_selector(".wp-bg-view",state="hidden")
     # Closing the dialog must stop the owned task even after the visible chat moved away.
     page.evaluate("chatState.currentUser='other@chatroom'")
     page.click("[data-x]")
