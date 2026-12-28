@@ -20,7 +20,7 @@ from portrait_contracts import api_portrait_scope
 from profile_signals import keywords_from_counts, summary_from_aggregate
 from profile_state import traits_from_state
 
-FEATURES = ("network", "roles", "topics", "fun", "member_summaries")
+FEATURES = ("network", "roles", "topics", "fun", "member_summaries", "annual")
 STYLES = ("幽默锐评版", "客观分析版", "温情回忆版")
 
 
