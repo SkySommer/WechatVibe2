@@ -58,6 +58,11 @@ with sync_playwright() as p:
             群聊话痨:'话筒交到手里，周末就有了安排。',群聊复读机:'这句话有自己的循环播放键。',话题发动机:'一句出发，群里的背包都收好了。',
             最受关注成员:'群里最忙的路口，条条回复都经过这里。',高频互动搭档:'一人订座，一人备水，补给线闭环。'
           })[title]||'给周末多添了一点热闹。'),comments:[],classics:[{label:'金句',index:0}],article:'从山顶到火锅，大家都在等周末。'};
+          if(key==='awards-v1') return {awards:[
+            {title:'日出先遣官',winners:['成员1'],reason:'多次在日出前发出集合坐标',
+             citation:'太阳还没起床，集合坐标已经躺在群里了。',evidence:{n:1}},
+            {title:'补给线双打组合',winners:['成员1','成员2'],reason:'互动组合以供水与备水闭环',
+             citation:'一人带壶一人带杯，补给线从山脚一路闭环到山顶。',evidence:{n:2}}]};
           throw Error(key);
         }});
     }""")
@@ -95,6 +100,10 @@ with sync_playwright() as p:
             page.locator(".pt-row").first.click()
             page.locator(".pt-controls select").select_option(index=1)
         if key=="fun":
+            # 动态奖项：AI 奖项卡片渲染，证据发言就位（点击会关闭对话框，因此只验证存在）。
+            assert page.locator(".aw-card").count() == 2
+            assert page.locator(".aw-card h3").first.inner_text() != ""
+            assert page.locator(".aw-card .pc-quote").count() == 2
             page.locator(".wp-tools select").select_option(index=1)
             page.wait_for_selector(".pc-card")
             page.locator(".pc-card button").first.click()

@@ -22,3 +22,11 @@
 .an-person strong { font-weight:600; margin-right:6px; }
 .an-ending { margin:16px 4px 4px; padding:14px 16px; border:1px solid #14ae8355; border-radius:12px;
   background:rgb(20 174 131 / .07); white-space:pre-wrap; }
+.aw-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(max(300px,42%),100%),1fr)); gap:12px; margin-top:12px; }
+.aw-card { border:1px solid var(--border-color); border-radius:14px; padding:14px 16px;
+  background:color-mix(in srgb,var(--bg-chat),var(--bg-bubble-left) 65%); min-width:0;
+  display:flex; flex-direction:column; gap:6px; }
+.aw-card h3 { margin:0; font-size:15px; font-weight:600; }
+.aw-card .pc-meta { font-size:12px; color:color-mix(in srgb,var(--text-main) 62%,var(--text-secondary)); }
+.aw-card .pc-review { margin:0; white-space:pre-wrap; }
+.aw-card .pc-quote { align-self:stretch; }

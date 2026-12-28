@@ -1,5 +1,6 @@
 import {memberKey, avatar, clean, el, quote, sample, stats} from "./roles.js";
 import {analysisTextOf} from "./mentions.js";
+import {analyzeAwards, renderAwards} from "./awards.js";
 
 export function awards(people,ctx) {
   const list = [];
@@ -100,7 +101,13 @@ export async function analyze(ctx) {
       result.comments.some(s=>!clean(s))) throw Error("成员短评不完整，请重试");
     batch.forEach((p,j)=>comments.push({id:p.member.id,key:memberKey(p),text:clean(result.comments[j])}));
   }
-  return {article,comments,speeches:data.speeches.map(s=>clean(s,120)),classics,style:ctx.style};
+  // Dynamic awards degrade independently: a model failure here keeps the rest
+  // of the fun page and shows a retry note instead of failing the tab.
+  let dynamic;
+  try { dynamic = await analyzeAwards({...ctx,annual:false}); }
+  catch (error) { dynamic = {awards:[],error:String(error?.message || error).slice(0,80)}; }
+  return {article,comments,speeches:data.speeches.map(s=>clean(s,120)),classics,style:ctx.style,
+    awards:dynamic};
 }
 
 export async function render(root,ctx) {
@@ -153,4 +160,5 @@ export async function render(root,ctx) {
   details.append(el("summary","","一人一句 · "+ai.comments.length+" 人"));
   ai.comments.forEach(c => details.append(el("p","",names.get(c.id)+" · "+c.text)));
   box.append(details);
+  renderAwards(box,ctx,ai.awards);
 }
