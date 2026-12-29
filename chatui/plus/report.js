@@ -4,13 +4,15 @@
 import {overviewOf} from "./annual.js";
 import {radarSvg} from "./tang.js";
 import {analysisTextOf} from "./mentions.js";
+import {clean, stats as rolesStats} from "./roles.js";
+import {awards as fixedAwards} from "./fun.js";
 
 const COLORS = ["#14ae83","#6494ec","#f1ab55","#a582ed","#e67d8b","#49b7cf","#94b857","#ce8460"];
 const escape = v => String(v ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const compact = n => n >= 10000 ? (n/10000).toFixed(1)+"万" : String(n||0);
 
-export function buildReport(source) {
+export async function buildReport(source) {
   const {messages,members,network,ai} = source;
   const annual = !!ai?.annual;
   const who = id => members.find(m=>m.id===id)?.name || "未知成员";
@@ -39,16 +41,25 @@ export function buildReport(source) {
     const m = messages.find(x=>x.id===id);
     return m ? {text:escape((analysisTextOf(m) || "[非文本]").slice(0,80)),who:nameOf(m.user)} : null;
   };
-  const classics = (ai?.fun?.classics || []).slice(0,4).flatMap(c => {
+  const classics = (ai?.fun?.classics || []).flatMap(c => {
     const line = quoteLine(c.id);
     return line ? [{label:escape(c.label),...line}] : [];
   });
-  const awards = (ai?.fun?.awards?.awards || []).slice(0,4).map(a=>({
+  const awards = (ai?.fun?.awards?.awards || []).map(a=>({
     title:escape(a.title), winners:a.winners.map(nameOf).join("、"),
     citation:escape(a.citation)}));
-  const annualAwards = (ai?.annual?.awards?.awards || []).slice(0,4).map(a=>({
+  const annualAwards = (ai?.annual?.awards?.awards || []).map(a=>({
     title:escape(a.title), winners:a.winners.map(nameOf).join("、"),
     citation:escape(a.citation)}));
+  // 趣味分析固定奖项（本地统计评定）全量入版，AI 颁奖词按生成顺序对齐。
+  const people = await rolesStats({messages,members,network,ai,progress:source.progress});
+  const speeches = (ai?.fun?.speeches || []).map(s=>escape(clean(s,120)));
+  const statAwards = fixedAwards(people, {network,members,messages}).map((a,i)=>({
+    title:escape(a.title), winners:a.winners.map(m=>escape(m.name)).join("、"),
+    basis:escape(a.basis),
+    line:(()=>{ const m=a.line; return m ? {text:escape((analysisTextOf(m)||"[非文本]").slice(0,60)), who:nameOf(m.user)} : null; })(),
+    speech:speeches[i] || "",
+  }));
   const stats = overviewOf(messages);
   const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable ?
     {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner)} : null;
@@ -56,11 +67,43 @@ export function buildReport(source) {
   const fileName = annual && source.start.slice(0,4) === source.end.slice(0,4) ?
     `${source.groupName}_${source.start.slice(0,4)}年度群聊总结.pdf` :
     `${source.groupName}_${source.start}至${source.end}_群聊分析.pdf`;
+  // Full per-member cards: everyone with an attributable id except the phantom
+  // unknown, merging local counts with roles/portrait titles and annual lines.
+  const cardById = new Map((ai?.roles?.cards || []).map(c=>[c.id,c]));
+  const lineById = new Map((ai?.annual?.perMember || []).map(r=>[r.user,r.line]));
+  const commentById = new Map((ai?.fun?.comments || []).map(c=>[c.id,c.text]));
+  const daysById = new Map();
+  for (const m of messages) {
+    const key = new Date(m.time).toDateString();
+    const set = daysById.get(m.user) || new Set();
+    set.add(key);
+    daysById.set(m.user,set);
+  }
+  const memberCards = [...counts.entries()].sort((a,b)=>b[1]-a[1]).flatMap(([id,n])=>{
+    if (!id || id === "unknown") return [];
+    const name = who(id);
+    if (!name || name === "未知成员") return [];
+    const card = cardById.get(id);
+    return [{
+      name:nameOf(id), n,
+      days:daysById.get(id)?.size || 0,
+      title:escape(card?.title || ""), position:escape(card?.position || ""),
+      tags:(card?.tags || []).slice(0,3).map(escape),
+      review:escape(card?.review || ""),
+      line:escape(lineById.get(id) || ""),
+      comment:escape(commentById.get(id) || ""),
+    }];
+  });
   return {
     kind: annual ? "annual" : "range", groupName: escape(source.groupName || "群聊"),
     range, stats, topics, events:(ai?.topics?.events || []).slice(0,4)
       .map(e=>({title:escape(e.title),summary:escape(e.summary)})),
-    ranking, pairs, roles, classics, awards, annualAwards,
+    ranking, pairs, roles, classics, awards, annualAwards, statAwards,
+    awardsNote: escape(ai?.annual?.awards?.note || ""),
+    awardsError: escape(ai?.annual?.awards?.error || ""),
+    funAwardsNote: escape(ai?.fun?.awards?.note || ""),
+    funAwardsError: escape(ai?.fun?.awards?.error || ""),
+    memberCards,
     funArticle: escape(ai?.fun?.article || ""), style: escape(source.style || ""),
     annual: annual ? {
       narrative: escape(ai.annual.narrative || ""),
@@ -116,7 +159,9 @@ export function reportHtml(r) {
   const rankRows = r.ranking.map(x=>`<div class="rp-row"><span class="rp-row-name">${x.name}</span><span class="rp-row-n">${x.n}</span></div>`).join("");
   const roleCards = r.roles.map(c=>`<div class="rp-role"><strong>${c.name}</strong><em>${c.title}</em><p>${c.position}</p><div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div></div>`).join("") || `<p class="rp-empty">尚未生成人物卡片。</p>`;
   const pairRows = r.pairs.map(p=>`<div class="rp-row"><span class="rp-row-name">${p.a} × ${p.b}</span><span class="rp-row-n">${p.count} 次${p.mutual?" · 双向":""}</span></div>`).join("");
-  const awardCards = r.awards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") || `<p class="rp-empty">暂无动态奖项。</p>`;
+  const awardCards = r.awards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") ||
+    `<p class="rp-empty">${r.funAwardsError ? "动态奖项生成失败（"+r.funAwardsError+"），重新分析可重试。" :
+      r.funAwardsNote || "暂无动态奖项。"}</p>`;
   const classicRows = r.classics.map(c=>`<div class="rp-quote"><em>${c.label}</em>${c.text}<span>—— ${c.who}</span></div>`).join("");
   const months = r.annual?.months?.length ? `
     <section class="rp-panel"><h3>月度小结</h3>
@@ -137,9 +182,21 @@ export function reportHtml(r) {
       </div>` : `<div class="rp-tang rp-tang-miss"><span class="rp-tang-kicker">✦ 年度头号大奖</span><p>暂未完成「年度唐达人」评选。</p></div>`}
       <div class="rp-annual-right">
         <div class="rp-narrative"><h4>年度众生相</h4><p>${r.annual.narrative}</p></div>
-        <div class="rp-annual-awards"><h4>年度奖项</h4>${r.annualAwards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") || `<p class="rp-empty">暂无年度奖项。</p>`}</div>
+        <div class="rp-annual-awards"><h4>年度奖项</h4>${r.annualAwards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") ||
+          `<p class="rp-empty">${r.awardsError ? "年度奖项生成失败（"+r.awardsError+"），重新分析可重试。" :
+            r.awardsNote || "暂无年度奖项。"}</p>`}</div>
       </div>
     </section>`;
+  const memberCards = r.memberCards.map(c=>`
+    <div class="rp-member">
+      <div class="rp-member-head"><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
+      ${c.title ? `<em>${c.title}</em>` : ""}
+      ${c.position ? `<p class="rp-member-line">${c.position}</p>` : ""}
+      ${c.tags.length ? `<div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div>` : ""}
+      ${c.review ? `<p class="rp-member-line">${c.review}</p>` : ""}
+      ${c.line ? `<p class="rp-member-line rp-member-annual">年度：${c.line}</p>` : ""}
+      ${c.comment ? `<p class="rp-member-line rp-member-comment">${c.comment}</p>` : ""}
+    </div>`).join("");
   const footer = `
     <footer class="rp-footer">
       <span>数据覆盖：${escape(r.range)} · ${compact(r.stats.消息总量)} 条消息 · ${r.stats.活跃成员} 位成员${r.stats.消息总量 ? "" : " · 该时段暂无记录"}</span>
@@ -193,10 +250,32 @@ section.rp-panel h3 {font-size:9.5pt; color:#0d6b4f; margin-bottom:1.5mm; break-
 .rp-role p {font-size:8pt; color:#3c4f48; margin-top:0.5mm}
 .rp-tags span {display:inline-block; border:0.2mm solid #d8e5df; border-radius:1mm; padding:0 1mm; font-size:7pt; color:#5b6f68; margin:0.5mm 0.5mm 0 0}
 .rp-net {width:100%; height:auto; margin-bottom:1.5mm}
+.rp-all-members {grid-column:1/-1}
+.rp-mgrid {display:grid; grid-template-columns:repeat(3,1fr); gap:2.5mm}
+.rp-member {border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.8mm 2.2mm; break-inside:avoid; min-width:0}
+.rp-member-head {display:flex; justify-content:space-between; gap:2mm; align-items:baseline}
+.rp-member-head strong {font-size:9.5pt}
+.rp-member-head span {font-size:7.5pt; color:#5b6f68; font-variant-numeric:tabular-nums; white-space:nowrap}
+.rp-member em {display:block; color:#0d6b4f; font-style:normal; font-size:8.5pt; margin-top:0.5mm}
+.rp-member-line {font-size:7.8pt; color:#3c4f48; margin-top:0.6mm}
+.rp-member-annual {color:#a07d15}
+.rp-member-comment {color:#5b6f68}
+/* 六维雷达（PDF 白底版式；对话框内由 annual.css 的同名类按主题着色） */
+.rp-tang-radar .tang-ring {fill:none; stroke:#d8e5df; stroke-width:1}
+.rp-tang-radar .tang-axis {stroke:#d8e5df; stroke-width:1}
+.rp-tang-radar .tang-poly {fill:rgb(201 162 39 / .28); stroke:#c9a227; stroke-width:2}
+.rp-tang-radar .tang-dot {fill:#c9a227}
+.rp-tang-radar .tang-dim {font-size:11px; fill:#1c2b26}
 .rp-award {border:0.3mm solid #e3d9b8; border-radius:2mm; padding:1.5mm 2mm; background:rgb(201 162 39 / .06); margin-bottom:2mm; break-inside:avoid}
 .rp-award strong {color:#a07d15}
 .rp-award em {font-style:normal; margin-left:1.5mm; font-size:8pt}
 .rp-award p {font-size:8pt; color:#3c4f48; margin-top:0.5mm}
+.rp-award .rp-basis {display:block; font-size:7.5pt; color:#5b6f68; margin-top:0.4mm}
+.rp-award .rp-quote {margin-top:1mm; border-bottom:0}
+.rp-award-grid {display:grid; grid-template-columns:1fr 1fr; gap:2mm}
+.rp-award-grid .rp-award {margin-bottom:0}
+section.rp-panel h4 {font-size:8.8pt; color:#0d6b4f; margin:2mm 0 1.5mm; break-after:avoid}
+section.rp-panel h4:first-of-type {margin-top:0}
 .rp-quote {border-bottom:0.2mm solid #eef4f1; padding:1mm 0; break-inside:avoid}
 .rp-quote em {color:#0d6b4f; font-style:normal; margin-right:1.5mm; font-size:7.5pt}
 .rp-quote span {color:#5b6f68; font-size:7.5pt}
@@ -226,9 +305,19 @@ ${annualBand}
 <div class="rp-col">${topicRows}</div></div>${events}</section>
 <section class="rp-panel"><h3>核心成员与人物定位</h3><div class="rp-flex"><div class="rp-col">${rankRows}</div>
 <div class="rp-col">${roleCards}</div></div></section>
+<section class="rp-panel rp-all-members"><h3>全体成员分析（除未知成员外 · ${r.memberCards.length} 人）</h3>
+<div class="rp-mgrid">${memberCards}</div></section>
 <section class="rp-panel"><h3>社交关系网络</h3>${networkSvg(r.pairs)}${pairRows}</section>
-<section class="rp-panel"><h3>趣味奖项 · 经典语录${r.funArticle ? " · 群聊锐评" : ""}</h3>
-${awardCards}${classicRows}${r.funArticle ? `<p class="rp-article">${r.funArticle}</p>` : ""}</section>
+<section class="rp-panel"><h3>趣味颁奖 · 经典语录${r.funArticle ? " · 群聊锐评" : ""}</h3>
+${r.statAwards.length ? `<h4>统计奖项 · 依本地数据评定（全部）</h4>
+<div class="rp-award-grid">${r.statAwards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em>
+<span class="rp-basis">${a.basis}</span>${a.speech ? `<p>${a.speech}</p>` : ""}${a.line ? `<div class="rp-quote"><em>样本</em>${a.line.text}<span>—— ${a.line.who}</span></div>` : ""}</div>`).join("")}</div>` : ""}
+${awardCards.length || r.funAwardsError || r.funAwardsNote ? `<h4>动态奖项 · AI 依数据生成（全部）</h4>
+<div class="rp-award-grid">${awardCards}</div>
+${r.funAwardsError ? `<p class="rp-empty">动态奖项生成失败（${r.funAwardsError}），重新分析可重试。</p>` : r.funAwardsNote ? `<p class="rp-empty">${r.funAwardsNote}</p>` : ""}` : ""}
+${classicRows.length ? `<h4>经典语录</h4>${classicRows}` : ""}
+${r.funArticle ? `<h4>群聊锐评</h4><p class="rp-article">${r.funArticle}</p>` : ""}
+</section>
 ${months}${people}
 </main>
 ${footer}

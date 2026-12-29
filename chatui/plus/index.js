@@ -605,9 +605,9 @@ export function openPlus(host) {
     if (!ctx?.messages.length) return progress("请先完成本时段分析，再导出 PDF。");
     run(async signal => {
       progress("正在生成 PDF 版面…（本地排版，无模型调用）");
-      const payload = buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
+      const payload = await buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
         ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
-        hasBackground:!!background});
+        hasBackground:!!background,progress:ctx.progress});
       if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
       const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
         fileName:payload.fileName});
