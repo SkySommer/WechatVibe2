@@ -3,19 +3,21 @@ import {el} from "./roles.js";
 import * as roles from "./roles.js";
 import * as topics from "./topics.js";
 import * as fun from "./fun.js";
+import * as annual from "./annual.js";
 import * as summaries from "./summaries.js";
+import {buildReport, reportHtml} from "./report.js";
 import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
-const tabs = {network,roles,topics,fun};
+const tabs = {network,roles,topics,fun,annual};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
   [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
 versions.member_summaries = summaries.revision + "/" + summaries.analyze.toString();
-const labels = ["关系网络","群内角色","话题热点","趣味分析"];
+const labels = ["关系网络","群内角色","话题热点","趣味分析","年度总结"];
 // High-volume batches may run on the configured light model; its checkpoints and
 // cache identity follow the light source, so heavy-model switches keep them.
-const lightKeys = new Set(["topics-v1","member_summaries"]);
+const lightKeys = new Set(["topics-v1","member_summaries","annual-month-v1"]);
 const day = date => new Date(+date - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
 
 export function openPlus(host) {
@@ -31,12 +33,14 @@ export function openPlus(host) {
       <button data-stop hidden>结束分析</button>
       <button class="wp-summaries">成员摘要</button>
       <button class="wp-alias">成员昵称</button>
+      <button class="wp-bg">群聊背景</button>
+      <button class="wp-export">导出 PDF</button>
       <input class="wp-agent-q" type="text" maxlength="500" placeholder="深度分析：例如「这个群谁最有影响力？」" autocomplete="off" spellcheck="false">
       <button class="wp-agent">深度分析</button>
     </section>
     <div class="wp-meta" role="note"></div>
     <div role="status"></div>
-    <div class="wp-agent-view" hidden></div><div class="wp-alias-view" hidden></div><div class="wp-body"></div>`;
+    <div class="wp-agent-view" hidden></div><div class="wp-alias-view" hidden></div><div class="wp-bg-view" hidden></div><div class="wp-body"></div>`;
   const get = s => dialog.querySelector(s);
   const [start,end] = dialog.querySelectorAll("input");
   const style = get("select"), body = get(".wp-body"), ai = get(".wp-ai");
@@ -82,7 +86,7 @@ export function openPlus(host) {
     const meta = get(".wp-meta");
     if (!meta) return;
     const names = Object.keys(saved.ai || {});
-    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味"};
+    const label = {network:"关系",roles:"角色",topics:"话题",fun:"趣味",annual:"年度"};
     const cached = names.length ? names.map(name=>label[name]||name).join("/")+ " 已有缓存" : "暂无 AI 缓存";
     const usage = (saved.usage || []).reduce((sum,row)=>({calls:sum.calls+row.calls,
       in:sum.in+row.inputTokens, out:sum.out+row.outputTokens}), {calls:0,in:0,out:0});
@@ -144,14 +148,19 @@ export function openPlus(host) {
     for (const [name,record] of Object.entries(saved.ai || {})) {
       if (!compatible(record,stats)) continue;
       records[name] = record;
-      if (name==="topics" || name==="roles" || (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
+      if (name==="topics" || name==="roles" || name==="annual" ||
+          (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
     }
     const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile,
       name:aliasMap[m.id]?.reportName || m.name}));
-    ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],locate(id) {
-      const row = stats.messages.find(m=>m.id===id);
-      if (row) { dialog.close(); host.locate(row.cursor,id); }
-    }};
+    ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],
+      yearLabel:start.value.slice(0,4)+"年度",
+      setRange(startDate,endDate) { start.value = startDate; end.value = endDate; load(false); },
+      historyRange: host.historyRange,
+      locate(id) {
+        const row = stats.messages.find(m=>m.id===id);
+        if (row) { dialog.close(); host.locate(row.cursor,id); }
+      }};
     range = start.value+" 至 "+end.value;
     ready();
     await refresh();
@@ -522,6 +531,89 @@ export function openPlus(host) {
     search.focus();
   }
   aliasBtn.onclick = openAliasManager;
+  const bgBtn = get(".wp-bg"), bgView = get(".wp-bg-view");
+  let background = host.background || null;
+  const BG_MAX = 60000;
+  function bgStatusText() {
+    if (!background) return "尚未配置背景知识";
+    const parts = [`已保存（${background.content.length} 字）`];
+    if (background.summary) parts.push(`摘要 ${background.summary.length} 字`);
+    else parts.push("摘要未生成");
+    return parts.join("，");
+  }
+  function openBackgroundEditor() {
+    const text = el("textarea","wp-bg-text");
+    text.maxLength = BG_MAX;
+    text.value = background?.content || "";
+    text.placeholder = "粘贴或编写本群背景知识（Markdown，不超过 60000 字）。保存后自动提炼摘要注入四页分析；配置关联后也用于年度总结与唐达人评选。";
+    const status = el("p","wp-bg-status",bgStatusText());
+    const refreshStatus = extra => status.textContent = (extra ? extra + "，" : "") + bgStatusText();
+    const file = el("input","wp-bg-file");
+    file.type = "file";
+    file.accept = ".md,.txt";
+    file.hidden = true;
+    const importing = el("button","wp-bg-import","导入 Markdown");
+    importing.type = "button";
+    importing.onclick = () => file.click();
+    file.onchange = () => {
+      const picked = file.files && file.files[0];
+      file.value = "";
+      if (!picked) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const next = String(reader.result || "");
+        if (!next.trim()) { status.textContent = "文件内容为空"; return; }
+        if (next.length > BG_MAX) { status.textContent = `文件 ${next.length} 字，超过 ${BG_MAX} 字上限`; return; }
+        text.value = next;
+        status.textContent = `已载入文件（${next.length} 字），尚未保存`;
+      };
+      reader.onerror = () => { status.textContent = "读取文件失败"; };
+      reader.readAsText(picked,"utf-8");
+    };
+    const save = el("button","wp-bg-save","保存背景");
+    save.type = "button";
+    save.onclick = async () => {
+      const content = text.value;
+      if (!content.trim()) { status.textContent = "背景内容不能为空"; return; }
+      save.disabled = true;
+      status.textContent = "保存中…（API 模式下将同步提炼摘要）";
+      try {
+        const saved = await host.backgroundSave(content);
+        background = saved.background;
+        if (background) text.value = background.content;
+        refreshStatus(saved.summaryError ? `已保存，但摘要未生成：${saved.summaryError}` :
+          background?.summary ? "已保存，摘要已更新" : "已保存");
+      } catch (exc) {
+        refreshStatus("保存失败" + (exc?.message ? `：${exc.message}` : ""));
+      } finally { save.disabled = false; }
+    };
+    const close = el("button","wp-agent-close","返回分析");
+    close.type = "button";
+    close.onclick = () => { bgView.hidden = true; };
+    const actions = el("div","wp-alias-actions");
+    actions.append(importing, save, close);
+    bgView.replaceChildren(
+      el("p","wp-bg-head","群聊背景知识：仅作用于当前群聊的分析语境（四页画像注入摘要，深度分析与年度功能注入全文），不会发送到未配置的模型服务。"),
+      text, file, actions, status);
+    for (const control of bgView.querySelectorAll("input,textarea,button")) control.disabled = false;
+    bgView.hidden = false;
+    text.focus();
+  }
+  bgBtn.onclick = openBackgroundEditor;
+  const exportBtn = get(".wp-export");
+  exportBtn.onclick = () => {
+    if (!ctx?.messages.length) return progress("请先完成本时段分析，再导出 PDF。");
+    run(async signal => {
+      progress("正在生成 PDF 版面…（本地排版，无模型调用）");
+      const payload = await buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
+        ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
+        hasBackground:!!background,progress:ctx.progress});
+      if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
+      const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
+        fileName:payload.fileName});
+      progress(result?.saved ? "PDF 已导出（"+(result.pages||"?")+" 页）："+result.path : "已取消导出。");
+    });
+  };
   stop.onclick = async ()=>{
     if (stopping) return;
     stopping = true;

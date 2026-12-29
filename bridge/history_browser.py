@@ -233,6 +233,35 @@ def browse(source, account, user, *, before=None, around=None, limit=80,
                 "focusId": target["id"] if around_position is not None else None}
 
 
+def span(source, account, user):
+    """Earliest and latest message times (ms) for one chat, for the year picker.
+
+    Shard rows may store create_time in seconds or milliseconds (the bounds
+    clause matches both), so both units normalize here.
+    """
+    with source.lock:
+        db = source._db(fresh=True)
+        if str(db.account) != account:
+            raise ValueError("account mismatch")
+        found = db._msg_conns(user)
+        try:
+            low = high = None
+            for conn, table in found:
+                if not TABLE_NAME.fullmatch(table):
+                    raise RuntimeError("invalid message table")
+                for value in conn.execute(
+                        f"SELECT MIN(create_time),MAX(create_time) FROM {table}").fetchone():
+                    if not isinstance(value, (int, float)) or value <= 0:
+                        continue
+                    ms = int(value if value > 10**12 else value * 1000)
+                    low = ms if low is None or ms < low else low
+                    high = ms if high is None or ms > high else high
+        finally:
+            for conn in {id(conn): conn for conn, _table in found}.values():
+                conn.close()
+    return {"min": low, "max": high}
+
+
 def search(source, account, user, *, query=None, day=None, before=None, limit=50,
            max_issued_images=2048):
     if query is not None and (not isinstance(query, str) or len(query) > 256 or

@@ -117,6 +117,13 @@ function words(text, maps) {
   }
 }
 
+// Top analysis-text terms over a message slice (annual monthly stats).
+export function topWords(messages, limit=8) {
+  const counts = new Map();
+  for (const m of messages) words(analysisTextOf(m),[counts]);
+  return sorted(counts).slice(0,limit).map(([term,n])=>({term,n}));
+}
+
 export function summarize(messages, ai={}, user="", lexicon) {
   const byId = new Map(), topics = new Map(), people = new Map(), terms = new Map();
   const start = messages[0]?.time || 0;

@@ -284,6 +284,9 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                         user_value(query.get("account")), user_value(query.get("user")),
                         query=query.get("q"), day=query.get("date"),
                         before=query.get("before"), limit=integer(query.get("limit"), 50, 100)))
+                if parsed.path == "/api/history-range":
+                    return self.send(200, backend.history_range(
+                        user_value(query.get("account")), user_value(query.get("user"))))
                 if parsed.path == "/api/analysis":
                     # Background readers pass focus=0 so they cannot move the queue's focus
                     # away from the conversation the user is looking at.
@@ -351,6 +354,7 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                                "/api/model-source/light", "/api/model-source/clear-key",
                                "/api/model-source/profiles", "/api/model-source/profiles/delete")
             if endpoint not in ("/api/group-plus/cache", "/api/group-plus", "/api/group-agent", "/api/member-alias",
+                                 "/api/group-background",
                                  "/api/analyze", "/api/predict-reply", "/api/messages/batch",
                                  "/api/runtime", "/api/local-model", "/api/model-insights",
                                  "/api/model-portrait", "/api/model-guidance", "/api/analysis-cache/clear",
@@ -384,6 +388,16 @@ def make_handler(backend, accounts=None, control_token=None, profile=None):
                 if endpoint == "/api/group-agent":
                     import group_agent
                     return self.send(200, group_agent.run_agent(backend, request))
+                if endpoint == "/api/group-background":
+                    action = request.get("action")
+                    if action == "get":
+                        return self.send(200, backend.group_background_get(
+                            {"account": request["account"], "user": request["user"]}))
+                    if action == "save":
+                        return self.send(200, backend.group_background_save(
+                            {"account": request["account"], "user": request["user"],
+                             "content": request.get("content")}))
+                    raise ValueError("invalid background action")
                 if endpoint == "/api/member-alias":
                     action = request.get("action")
                     if action == "list":

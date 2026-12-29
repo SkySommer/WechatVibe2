@@ -137,4 +137,10 @@ contextBridge.exposeInMainWorld("desktopHost", Object.freeze({
       return Promise.resolve({ phase: "blocked" });
     return ipcRenderer.invoke("real-client:rollback-update");
   },
+  exportPlusPdf(payload) {
+    if (window.top !== window || !payload || typeof payload !== "object" ||
+        typeof payload.html !== "string" || typeof payload.fileName !== "string" ||
+        !navigator.userActivation.isActive) return Promise.resolve({ saved: false });
+    return ipcRenderer.invoke("real-client:export-plus-pdf", payload);
+  },
 }));

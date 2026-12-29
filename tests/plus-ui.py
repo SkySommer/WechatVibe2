@@ -1,5 +1,6 @@
 """Run with Python Playwright and Chromium. Never connects to a running client."""
 import sys
+from datetime import date
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,6 +58,28 @@ with sync_playwright() as p:
             群聊话痨:'话筒交到手里，周末就有了安排。',群聊复读机:'这句话有自己的循环播放键。',话题发动机:'一句出发，群里的背包都收好了。',
             最受关注成员:'群里最忙的路口，条条回复都经过这里。',高频互动搭档:'一人订座，一人备水，补给线闭环。'
           })[title]||'给周末多添了一点热闹。'),comments:[],classics:[{label:'金句',index:0}],article:'从山顶到火锅，大家都在等周末。'};
+          if(key==='awards-v1') return {awards:[
+            {title:'日出先遣官',winners:['成员1'],reason:'多次在日出前发出集合坐标',
+             citation:'太阳还没起床，集合坐标已经躺在群里了。',evidence:{n:1}},
+            {title:'补给线双打组合',winners:['成员1','成员2'],reason:'互动组合以供水与备水闭环',
+             citation:'一人带壶一人带杯，补给线从山脚一路闭环到山顶。',evidence:{n:2}}]};
+          if(key==='annual-month-v1') return {summary:'本月大家主要在商量周末集合地点与路线，氛围轻松。'};
+          if(key==='annual-summary-v1') return {narrative:'这一年，周末出逃计划群从日出徒步聊到火锅订座，集合时间越定越早，补给线越带越全。',
+            events:[{title:'日出徒步路线敲定',summary:'集合时间与路线的集中讨论'}],
+            perMember:[{member:'成员1',line:'领队气质拉满'},{member:'成员2',line:'咖啡因驱动的移动补给站'}],
+            highlights:[{n:1,note:'开群第一句'},{n:2,note:'咖啡宣言'}],
+            ending:'新的一年，山还是那座山，人还是那群人。'};
+          if(key==='annual-awards-v1') return {awards:[{title:'年度日出先遣官',winners:['成员1'],
+            reason:'多次在日出前发起集合',citation:'太阳还没起床，他已经把坐标发进群里。',evidence:{n:1}}]};
+          if(key==='tang-month-v1') return {events:[{title:'日出前集合令',origin:'成员1',
+            supporters:['成员2'],target:null,ids:[1,2,3],quote:1}]};
+          if(key==='tang-final-v1') return {winner:'成员1',title:'日出指挥官',reason:'低频但每条都决定全群行程',
+            citation:'他一年只说了几句话，但每一句都改变了八个人的起床时间。用最正经的语气干最抽象的事，日出之前他是群里的太阳。这种把朋友从被窝里钓出来的执着，正是唐的精神内核。',
+            radar:{'抽象程度':82,'原创能力':78,'传染能力':85,'单位消息唐度':90,'正经反差':88,'精神内核':80},
+            scenes:[{n:1,note:'日出集合令'},{n:2,note:'咖啡宣言'},{n:3,note:'保温杯宣言'}],
+            quote:{n:1,note:'年度语录'},behaviors:['用正经语气干抽象的事','自带补给线'],
+            differences:'别人靠数量，他靠精度。',
+            nominees:[{member:'成员2',note:'咖啡因永动机'},{member:'成员3',note:'摄影器材库'}]};
           throw Error(key);
         }});
     }""")
@@ -94,10 +117,31 @@ with sync_playwright() as p:
             page.locator(".pt-row").first.click()
             page.locator(".pt-controls select").select_option(index=1)
         if key=="fun":
+            # 动态奖项：AI 奖项卡片渲染，证据发言就位（点击会关闭对话框，因此只验证存在）。
+            assert page.locator(".aw-card").count() == 2
+            assert page.locator(".aw-card h3").first.inner_text() != ""
+            assert page.locator(".aw-card .pc-quote").count() == 2
             page.locator(".wp-tools select").select_option(index=1)
             page.wait_for_selector(".pc-card")
-            page.locator(".pc-card button").first.click()
-            assert page.evaluate("typeof window.hit==='string'")
+    # 年度总结 AI 流程：月度小结→全年综合→年度奖项→唐达人金色卡片（六维雷达/名场面）。
+    page.click('[data-tab=annual]')
+    page.click(".wp-ai")
+    page.wait_for_selector(".tang-card")
+    assert "年度唐达人" in page.inner_text(".tang-title")
+    assert page.locator(".tang-radar").count() == 1
+    assert page.locator(".tang-scenes .pc-quote").count() == 3
+    assert page.locator(".aw-card").count() >= 1
+    assert "娱乐性分析" in page.inner_text(".tang-card")
+    page.wait_for_timeout(850)
+    assert page.eval_on_selector(".wp-body","e=>e.scrollWidth<=e.clientWidth+1")
+    page.screenshot(path=root/f"docs/assets/plus/annual.png")
+    # PDF 导出入口：纯浏览器环境无桌面宿主，明示不可用而不是静默失败。
+    page.click(".wp-export")
+    page.get_by_text("PDF 导出仅在桌面客户端可用",exact=False).wait_for()
+    # 收尾：回到趣味页做定位点击（会关闭对话框）。
+    page.click('[data-tab=fun]')
+    page.locator(".pc-card button").first.click()
+    assert page.evaluate("typeof window.hit==='string'")
     page.wait_for_selector(".wv-plus",state="detached")
     # Test the production member toolbar against synthetic history and model responses.
     js = (root/"chatui/app.js").read_text(encoding="utf-8")
@@ -113,10 +157,20 @@ with sync_playwright() as p:
         const requestConversationAnalysis=()=>{running=!running;return true};
         const now=Date.now(), windows=new Map();
         window.aliasBodies=[];
+        window.backgroundBodies=[]; window.__bg=null;
         const api=async(path,opts,signal)=>{
           if(path.startsWith('/api/history?')) { reads++; return {account:"test",user:"g@chatroom",
             messages:[{id:"10",senderId:"a",replyToUser:"b",time:now,text:"出发",historyCursor:"x"}]}; }
+          if(path.startsWith('/api/history-range')) return {account:"test",user:"g@chatroom",
+            min:now-400*86400000,max:now};
           if(path==="/api/member-alias"){ window.aliasBodies.push(JSON.parse(opts.body)); throw Error("stub拒绝"); }
+          if(path==="/api/group-background"){
+            const a=JSON.parse(opts.body);
+            window.backgroundBodies.push(a);
+            if(a.action==="get") return {background:window.__bg};
+            window.__bg={content:a.content,digest:"stub",summary:null};
+            return {background:window.__bg,summaryError:"未选择 API 模型，摘要未生成"};
+          }
           const args=JSON.parse(opts.body);
           if(path==="/api/group-plus/cache"){
             const k=JSON.stringify(args.bounds);
@@ -184,6 +238,44 @@ with sync_playwright() as p:
     assert page.locator(".wp-alias-row").first.locator("input").first.input_value() == ""
     page.locator(".wp-alias-view .wp-agent-close").click()
     page.wait_for_selector(".wp-alias-view",state="hidden")
+    # 群聊背景：空内容拦截、保存请求体契约、本地模式摘要缺失提示、重开后内容持久。
+    page.click(".wp-bg")
+    page.wait_for_selector(".wp-bg-text")
+    page.fill(".wp-bg-text", "")
+    page.click(".wp-bg-save")
+    page.get_by_text("背景内容不能为空").wait_for()
+    page.fill(".wp-bg-text", "背景内容")
+    page.click(".wp-bg-save")
+    page.get_by_text("已保存，但摘要未生成",exact=False).wait_for()
+    body = page.evaluate("window.backgroundBodies.at(-1)")
+    assert body["action"] == "save" and body["content"] == "背景内容"
+    assert body["account"] == "test" and body["user"] == "g@chatroom"
+    page.locator(".wp-bg-view .wp-agent-close").click()
+    page.wait_for_selector(".wp-bg-view",state="hidden")
+    page.click(".wp-bg")
+    page.wait_for_selector(".wp-bg-text")
+    assert page.locator(".wp-bg-text").input_value() == "背景内容"
+    page.get_by_text("已保存（4 字），摘要未生成").wait_for()
+    page.locator(".wp-bg-view .wp-agent-close").click()
+    page.wait_for_selector(".wp-bg-view",state="hidden")
+    # 年度总结：第五页签，本地概览先行；年份选择器改写日期范围并重新载入缓存。
+    today = date.today().isoformat()
+    page.locator('input[type=date]').last.fill(today)
+    page.locator('input[type=date]').first.fill(today)
+    page.click("[data-load]")
+    page.wait_for_selector(".wp-ai:enabled")
+    page.get_by_text("年度总结",exact=True).click()
+    page.wait_for_selector(".an-board")
+    assert page.locator(".an-tile").count() == 6
+    assert "1 条" in page.inner_text(".an-tiles")
+    page.wait_for_function("document.querySelector('.pt-controls select')?.options.length > 0")
+    page.locator(".pt-controls select").select_option("2025")
+    page.get_by_text("切换到该年").click()
+    assert page.locator('input[type=date]').first.input_value() == "2025-01-01"
+    assert page.locator('input[type=date]').last.input_value() == "2025-12-31"
+    page.get_by_text("等待分析",exact=False).wait_for()
+    page.click("[data-load]")
+    page.get_by_text("该时段暂无记录",exact=False).wait_for()
     # Closing the dialog must stop the owned task even after the visible chat moved away.
     page.evaluate("chatState.currentUser='other@chatroom'")
     page.click("[data-x]")

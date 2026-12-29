@@ -172,6 +172,52 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       return true;
     });
 
+    // One-page A4 landscape report composed in the renderer from already-loaded
+    // analysis state; the sheet only prints it. No model, no network.
+    ipcMain.handle("real-client:export-plus-pdf", async (event, payload) => {
+      if (!trustedFrame(event) || selfTest || !payload || typeof payload !== "object" ||
+          typeof payload.html !== "string" || !payload.html.trim() ||
+          payload.html.length > 8_000_000 ||
+          !/^[^\\/:*?"<>|\r\n]{1,120}\.pdf$/.test(payload.fileName || "")) return { saved: false };
+      const choice = await dialog.showSaveDialog(window, {
+        title: "导出群聊分析 PDF", defaultPath: payload.fileName,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (choice.canceled || !choice.filePath ||
+          path.dirname(path.resolve(choice.filePath)) === path.parse(choice.filePath).root) return { saved: false };
+      const sheet = new BrowserWindow({
+        show: false, frame: false, disableAutoHideCursor: true,
+        webPreferences: {
+          sandbox: true, contextIsolation: true, nodeIntegration: false,
+          javascript: false,
+          // The default session cancels file:/ftp: requests app-wide (the shell's
+          // pages must come from the loopback bridge). The print sheet gets its own
+          // in-memory partition so the temp report file can load without touching
+          // that posture; it never talks to the network.
+          partition: "report-print",
+        },
+      });
+      // Electron 44 removed webContents.setContent; the report goes through a
+      // temp file + loadFile instead (data: URLs cap out far below the payload cap).
+      const tempHtml = path.join(app.getPath("temp"),
+        `wechatvibe-report-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.html`);
+      await fs.promises.writeFile(tempHtml, payload.html, "utf8");
+      try {
+        await sheet.webContents.loadFile(tempHtml);
+        const pdf = await sheet.webContents.printToPDF({
+          landscape: true, printBackground: true, preferCSSPageSize: true, pageSize: "A4",
+          margins: { top: 0, bottom: 0, left: 0, right: 0 },
+        });
+        await fs.promises.writeFile(choice.filePath, pdf);
+        // "/Type /Pages" (the page-tree node) must not count as a page.
+        return { saved: true, path: choice.filePath,
+          pages: (pdf.toString("latin1").match(/\/Type \/Page(?!s)/g) || []).length };
+      } finally {
+        sheet.destroy();
+        fs.promises.unlink(tempHtml).catch(() => {});
+      }
+    });
+
     ipcMain.handle("real-client:app-version", (event) => {
       if (!trustedFrame(event)) return null;
       return app.getVersion();

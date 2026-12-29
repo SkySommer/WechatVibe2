@@ -3517,6 +3517,12 @@ function renderMembers(profile) {
         body:JSON.stringify({action:"list",account,user})});
       aliases = data.aliases || {};
     } catch { /* Alias management is optional; defaults apply without it. */ }
+    let background = null;
+    try {
+      const data = await api("/api/group-background",{method:"POST",
+        body:JSON.stringify({action:"get",account,user})});
+      background = data.background || null;
+    } catch { /* Background is optional; analysis runs without it. */ }
     openPlus({
       name: chatState.sessions.get(user)?.name || "群聊分析", valid,
       model: sourceId && (source.api?.model || "当前 API 模型"),
@@ -3524,6 +3530,7 @@ function renderMembers(profile) {
       lightModel: source.profiles?.find(item => item.id === source.lightProfileId)?.name,
       groupId:user,
       aliases,
+      background,
       requested:()=>valid() && conversationAnalysisRequested(user, "plus"),
       start:()=>valid() && (conversationAnalysisRequested(user,"plus") || requestConversationAnalysis(user,"plus")),
       // Stopping an owned task must survive chat/view/model switches, so unlike the
@@ -3547,6 +3554,12 @@ function renderMembers(profile) {
         historyResponseValid(page,account,user);
         return page;
       },
+      async historyRange(signal) {
+        const params = new URLSearchParams({account,user});
+        const span = await api("/api/history-range?" + params,{},signal);
+        if (span?.account !== account || span?.user !== user) throw Error("Invalid history response");
+        return span;
+      },
       ask(body,signal) {
         if (!valid()) throw Error();
         return api("/api/group-plus",{method:"POST",body:JSON.stringify({...body,account,user,sourceId})},signal);
@@ -3560,6 +3573,12 @@ function renderMembers(profile) {
         const data = await api("/api/member-alias",{method:"POST",
           body:JSON.stringify({action:"save",account,user,entries})});
         return data.aliases || {};
+      },
+      async backgroundSave(content) {
+        if (!valid()) throw Error();
+        const data = await api("/api/group-background",{method:"POST",
+          body:JSON.stringify({action:"save",account,user,content})});
+        return {background:data.background || null, summaryError:data.summaryError || null};
       },
       locate(cursor,id) {
         if (valid()) { switchView("chat"); void jumpToHistory(cursor,id); }

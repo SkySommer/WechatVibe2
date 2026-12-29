@@ -5,7 +5,9 @@ import {knownMentionNames, mentionNames, stripKnownMentions} from "./mentions.js
 // When it changes (member renamed, alias added), saved stats text and its word
 // frequency must rebuild, so the stats token rotates and analysis caches whose
 // batch text actually changed re-run.
-const NORM_VERSION = 2;
+// v3: rows without an attributable sender (leftover system events, media with
+// no sender id) no longer join member statistics.
+const NORM_VERSION = 3;
 
 // Anchored to the PASSED-IN roster (names + manual aliases) — never to the
 // member set the rows loop grows — so the identity is stable across
@@ -31,7 +33,10 @@ export function prepare(rows, roster, prior) {
   for (const row of rows) {
     if (seen.has(String(row.id))) continue;
     seen.add(String(row.id));
-    const user = row.senderId || "unknown";
+    // Unattributable rows (empty sender id) would only manufacture a phantom
+    // 未知成员; real members always carry an id from the snapshot's Name2Id.
+    if (!row.senderId) continue;
+    const user = row.senderId;
     if (!members.has(user)) members.set(user, {id:user, name:row.senderName || "未知成员", avatar:row.senderAvatar});
     const member = members.get(user);
     member.avatar ||= row.senderAvatar;

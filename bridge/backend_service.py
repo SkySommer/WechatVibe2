@@ -49,7 +49,7 @@ from guidance_contracts import (GUIDANCE_CONTEXT_CHARACTERS, GUIDANCE_DRAFT_MAX,
                                 GUIDANCE_SCENARIOS, GUIDANCE_SUMMARY_CONTEXT_MAX,
                                 GUIDANCE_WINDOW_MESSAGES, MAX_SUBTEXTS, guidance_scope,
                                 REPLY_OPTIONS_REVISION, normalize_guidance, normalize_reply_options)
-from history_browser import browse as browse_history, saved_results as saved_history_results, search as search_history
+from history_browser import browse as browse_history, saved_results as saved_history_results, search as search_history, span as span_history
 from message_results import validate_fine_result, validate_portrait_result
 from model_source import (LOCAL_SOURCE_ID, ModelSourceStore, ModelSourceUnavailable,
                           connection_values, profile_name)
@@ -1369,6 +1369,49 @@ class Backend:
         if str(request["account"]) != account:
             raise ValueError("alias account mismatch")
         return {"aliases": store.member_alias_list(account, str(request["user"]))}
+
+    def group_background_get(self, request):
+        """Per-chat culture background (markdown content + cached summary state)."""
+        if not isinstance(request, dict) or set(request) != {"account", "user"}:
+            raise ValueError("invalid background request")
+        account, _workdir, store = self._scoped_identity()
+        if str(request["account"]) != account:
+            raise ValueError("background account mismatch")
+        saved = store.group_background_get(account, str(request["user"]))
+        return {"background": saved}
+
+    def group_background_save(self, request):
+        """Save background markdown; regenerate the condensed summary when a
+        model is active. A model failure keeps the content saved with the
+        summary cleared — the four-page view offers a retry."""
+        if (not isinstance(request, dict)
+                or not isinstance(request.get("account"), str)
+                or not isinstance(request.get("user"), str)
+                or not isinstance(request.get("content"), str)
+                or set(request) != {"account", "user", "content"}):
+            raise ValueError("invalid background request")
+        account, _workdir, store = self._scoped_identity()
+        if request["account"] != account:
+            raise ValueError("background account mismatch")
+        previous = store.group_background_get(account, str(request["user"]))
+        saved = store.group_background_save(account, str(request["user"]), request["content"])
+        unchanged = bool(previous and previous["digest"] == saved["digest"])
+        summary_error = None
+        if self.active_model_source_mode == "api":
+            try:
+                import group_plus
+                saved = group_plus.summarize_background(self, account, str(request["user"]),
+                                                        request["content"])
+            except Exception as exc:
+                summary_error = str(exc)[:160]
+                if unchanged:
+                    # Content unchanged: the previous condensed summary stays valid.
+                    saved = store.group_background_save(account, str(request["user"]),
+                                                        request["content"], previous.get("summary"),
+                                                        previous.get("summaryDigest"))
+        elif not unchanged:
+            summary_error = "未选择 API 模型，摘要未生成"
+        return {"background": saved, "summaryError": summary_error}
 
     def member_alias_save(self, request):
         """Upsert alias fields; empty string values clear back to defaults."""
@@ -3264,6 +3307,15 @@ class Backend:
                 "messages": [{key: value for key, value in item.items() if not key.startswith("_")}
                              for item in page["messages"]],
                 "hasMore": page["hasMore"], "nextCursor": page["nextCursor"]}
+
+    def history_range(self, requested_account, user):
+        """Earliest/latest message times of one chat (annual year picker)."""
+        account, workdir, _store = self._scoped_identity()
+        if requested_account != account:
+            raise AccountChangedError()
+        span = span_history(self.source, account, user)
+        self._assert_scope((account, workdir))
+        return {"account": account, "user": user, "min": span["min"], "max": span["max"]}
 
     @staticmethod
     def _forecast_fingerprint(account, workdir, user, version, draft, window):

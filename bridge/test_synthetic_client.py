@@ -21,7 +21,7 @@ from account_pin_source import AccountPinSource
 from backend_contracts import AccountChangedError, AccountUnavailableError
 from backend_service import Backend
 from wechat_source import WeChatSource
-from history_browser import browse, search
+from history_browser import browse, search, span
 from real_http import ThreadingHTTPServer, make_handler
 
 
@@ -123,6 +123,20 @@ class SyntheticClientTests(unittest.TestCase):
             pages.extend(rows)
         self.assertEqual(len(pages), 240)
         self.assertEqual(len({row["id"] for row in pages}), 240)
+
+    def test_history_span_matches_first_and_last_message(self):
+        source = self.backend.source
+        messages = browse(source, ACCOUNTS[0], "fixture-lin")["messages"]
+        found = span(source, ACCOUNTS[0], "fixture-lin")
+        # 库内 create_time 为秒，span 归一为毫秒并与首末消息一致。
+        self.assertEqual(found["min"], messages[0]["time"])
+        self.assertEqual(found["max"], messages[-1]["time"])
+        self.assertGreater(found["max"], 10**12)
+        self.assertEqual(span(source, ACCOUNTS[0], "fixture-nobody"), {"min": None, "max": None})
+        data = self.backend.history_range(ACCOUNTS[0], "fixture-lin")
+        self.assertEqual((data["min"], data["max"]), (found["min"], found["max"]))
+        with self.assertRaises(AccountChangedError):
+            self.backend.history_range("fixture-other", "fixture-lin")
         self.assertEqual(browse(source, ACCOUNTS[0], "fixture-lin")["messages"][-1]["text"],
                          "这个主意不错，我很期待。")
         found = search(source, ACCOUNTS[0], "fixture-yan", query="不是")
