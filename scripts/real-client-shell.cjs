@@ -172,7 +172,7 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       return true;
     });
 
-    // One-page A4 landscape report composed in the renderer from already-loaded
+    // Multi-page A4 landscape report composed in the renderer from already-loaded
     // analysis state; the sheet only prints it. No model, no network.
     ipcMain.handle("real-client:export-plus-pdf", async (event, payload) => {
       if (!trustedFrame(event) || selfTest || !payload || typeof payload !== "object" ||

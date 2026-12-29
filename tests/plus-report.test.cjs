@@ -58,7 +58,7 @@ test("范围报告：无年度数据时使用范围文件名，不含唐人街�
   assert.ok(!html.includes("何不当个唐人"))
 })
 
-test("HTML 版面：单页 CSS、矢量图、转义与年度唐达人优先区域",async()=>{
+test("HTML 版面：流式分页、矢量图、转义与年度唐达人优先区域",async()=>{
   const {buildReport,reportHtml} = await report
   const source = fixture()
   source.start = "2026-01-01"; source.end = "2026-12-31"; source.groupName = '群名"X"'
@@ -80,7 +80,7 @@ test("HTML 版面：单页 CSS、矢量图、转义与年度唐达人优先区�
   assert.ok(html.includes("&lt;乙&gt;"))
   // 年度区：唐达人金色区域存在且带雷达 SVG；结语仅在关联背景时出现。
   assert.ok(html.includes("年度唐达人") && html.includes("<svg"))
-  assert.ok(html.includes("何不当个唐人"))
+  assert.ok(!html.includes("何不当个唐人"))  // 普通群即使有关联背景也不套用唐人街主题
   assert.ok(html.includes("无新增模型调用"))
   // 雷达图在 PDF 独立 HTML 内自带着色（不依赖对话框 CSS），不再黑块。
   assert.ok(html.includes(".rp-tang-radar .tang-poly {fill:rgb(201 162 39 / .28)"))
@@ -108,4 +108,41 @@ test("唐达人缺席时版面如实标注，文件名在跨年范围退回范�
   assert.ok(html.includes("暂未完成「年度唐达人」评选"))
   assert.ok(html.includes("年度奖项生成失败（模型超时）"))
   assert.equal(r.fileName,"跨年群_2025-11-01至2026-02-28_群聊分析.pdf")
+})
+
+
+test("专属主题仅绑定已关联背景的唐人街，不泄漏给其他群",async()=>{
+  const {buildReport,reportHtml} = await report
+  for (const [name,hasBackground,expected] of [["唐人街",true,true],["唐人街",false,false],["测试群",true,false],["某唐人街交流群",true,false]]) {
+    const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:name,hasBackground})
+    const r=await buildReport(source),html=reportHtml(r)
+    assert.equal(r.theme,expected?"tang":"standard")
+    assert.equal(html.includes("唐人街研究院 · 群体行为观察中心"),expected)
+    assert.equal(html.includes("何不当个唐人"),expected)
+    assert.equal(html.includes('class="rp-mark"'),expected)
+    assert.equal(html.includes("累计废话产量"),expected)
+    assert.ok(html.includes("消息总量") && html.includes("年度唐达人"))
+  }
+  const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"已改名的群",hasBackground:true,backgroundTitle:"# 唐人街：关于「唐」的定义与理解"})
+  assert.equal((await buildReport(source)).theme,"tang")
+})
+
+test("打印长内容、长昵称、模型零调用与主题前后数据一致",async()=>{
+  const {buildReport,reportHtml}=await report
+  const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"唐人街",hasBackground:true})
+  const long="长正文首部"+"完整内容".repeat(400)+"长正文尾部"
+  const longName="长昵称"+"ABCDEFGHIJK".repeat(9)+"结束"
+  source.members[0].name=longName
+  source.ai.roles.cards[0].position=long
+  source.ai.annual.awards.awards[0].citation=long
+  source.ask=()=>{throw Error("禁止模型调用")}
+  const r=await buildReport(source), html=reportHtml(r)
+  assert.ok(html.includes(long) && html.includes(longName))
+  assert.ok(html.includes('class="rp-member rp-long"') && html.includes('class="rp-award rp-long"'))
+  assert.ok(!html.includes("text-overflow:ellipsis") && !html.includes("overflow:hidden") && !html.includes("line-clamp"))
+  assert.ok(html.includes("所选统计范围：2026-01-01 至 2026-12-31"))
+  const other=await buildReport({...source,groupName:"普通群"})
+  for (const key of ["stats","topics","events","pairs","ranking","classics","awards","annualAwards","statAwards","memberCards","funArticle"]) assert.deepEqual(other[key],r[key],key)
+  assert.deepEqual({...other.annual,motto:false},{...r.annual,motto:false})
+  assert.equal(reportHtml(r).replace(/生成时间 [^·]+/g,"生成时间"),html.replace(/生成时间 [^·]+/g,"生成时间"))
 })
