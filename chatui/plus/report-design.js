@@ -162,6 +162,15 @@ p {orphans:2;widows:2;white-space:pre-wrap}
 .rp-tags {display:flex;flex-wrap:wrap;gap:1.4mm;margin:2mm 0;break-inside:avoid}
 .rp-tags span {border:.25mm solid var(--line);color:var(--member-accent);padding:.25mm 1.5mm;font-size:9pt;max-width:100%;overflow-wrap:anywhere}
 .rp-member-line {margin-top:1.2mm}.rp-member-annual {border-top:.2mm solid var(--line);padding-top:1mm;color:var(--gold)}
+/* 头像：微信 CDN 直链由打印窗口原生加载；离线/失效时圆底首字兜底。
+   圆形裁剪用 border-radius（版面约束禁止 overflow 裁切）。 */
+.rp-member .rp-avatar {position:relative;width:11mm;height:11mm;border-radius:50%;flex:0 0 auto;align-self:center;
+  background:var(--member-accent,var(--accent));display:grid;place-items:center}
+.rp-member .rp-avatar::before {content:attr(data-initial);color:#fff;font-size:12pt;font-weight:700}
+.rp-avatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
+.rp-tang-head .rp-avatar {position:relative;width:18mm;height:18mm;border-radius:50%;flex:0 0 auto;align-self:center;
+  background:var(--gold);display:grid;place-items:center;border:.6mm solid var(--paper);box-shadow:0 0 0 .3mm var(--gold)}
+.rp-tang-head .rp-avatar::before {content:attr(data-initial);color:#fff;font-size:16pt;font-weight:700}
 .rp-member-comment {border-left:.5mm solid var(--member-accent);padding-left:2mm;color:var(--muted)}
 .rp-article {margin-top:1mm}.rp-empty {color:var(--muted);font-style:italic}
 .rp-all-members {padding-bottom:0 !important;margin-bottom:0}.rp-report-ending {break-inside:avoid;padding-bottom:0;margin-bottom:0}.rp-report-ending.rp-ending-long {break-inside:auto}.rp-report-ending>.rp-card-row:last-of-type {margin-bottom:0}

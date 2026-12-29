@@ -20,6 +20,9 @@ export async function buildReport(source) {
   const annual = !!ai?.annual;
   const who = id => members.find(m=>m.id===id)?.name || "未知成员";
   const nameOf = id => escape(who(id));
+  // 头像为微信 CDN 直链：打印窗口在无拦截器的独立会话里原生加载 <img>，
+  // loadFile 的 load 事件等待图片完成；离线/失效时由首字占位圆兜底。
+  const avatars = source.avatars || {};
   // Topic shares come from the stored label map — one pass, no tokenizing.
   const labels = ai?.topics?.labels || {};
   const topicCounts = new Map();
@@ -61,6 +64,7 @@ export async function buildReport(source) {
   const stats = overviewOf(messages);
   const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable && !ai.annual.tang.error && ai.annual.tang.winner ?
     {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner),
+      winnerAvatar: escape(avatars[ai.annual.tang.winner] || ""),
       leaders: dimensionLeaders(ai.annual.tang).map(row=>({...row,winners:row.winners.map(nameOf)})),
       canRefreshScores: canRefreshScores(ai.annual.tang)} : null;
   const range = `${source.start} 至 ${source.end}`;
@@ -86,6 +90,7 @@ export async function buildReport(source) {
     const card = cardById.get(id);
     return [{
       name:nameOf(id), n,
+      avatar:escape(avatars[id] || ""), initial:escape(name.trim().charAt(0) || "?"),
       days:daysById.get(id)?.size || 0,
       title:escape(card?.title || ""), position:escape(card?.position || ""),
       tags:(card?.tags || []).slice(0,3).map(escape),
@@ -220,7 +225,7 @@ export function reportHtml(r) {
     <section class="rp-annual">
       ${r.annual.tang ? `
       <div class="rp-tang${String(r.annual.tang.reason||"").length<700 ? " rp-tang-compact":""}">
-        <div class="rp-tang-head">${themed ? medal():""}<div><span class="rp-tang-kicker">✦ 年度头号大奖</span><h3>${themed?"唐人街年度最高荣誉 · 年度唐达人":"年度唐达人"}</h3>
+        <div class="rp-tang-head">${themed ? medal():""}<span class="rp-avatar rp-avatar-winner" data-initial="${escape(String(r.annual.tang.winnerName||"").trim().charAt(0) || "?")}">${r.annual.tang.winnerAvatar ? `<img src="${r.annual.tang.winnerAvatar}" alt="">` : ""}</span><div><span class="rp-tang-kicker">✦ 年度头号大奖</span><h3>${themed?"唐人街年度最高荣誉 · 年度唐达人":"年度唐达人"}</h3>
           <strong>${r.annual.tang.winnerName}</strong><em>${r.annual.tang.title}</em></div></div>
         <p class="rp-tang-reason">${escape(r.annual.tang.reason)}</p>
         <div class="rp-tang-radar">${radarSvg(r.annual.tang.radar)}</div>
@@ -233,7 +238,7 @@ export function reportHtml(r) {
     </section>`;
   const memberCards = cardRows(r.memberCards.map(c=>`
     <div class="rp-member${memberClass(c)}" style="--member-accent:${memberColor(c.name)}">
-      <div class="rp-member-head"><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
+      <div class="rp-member-head"><span class="rp-avatar" data-initial="${c.initial}">${c.avatar ? `<img src="${c.avatar}" alt="">` : ""}</span><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
       ${c.title ? `<em>${c.title}</em>` : ""}
       ${c.position ? `<p class="rp-member-line">${c.position}</p>` : ""}
       ${c.tags.length ? `<div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div>` : ""}

@@ -30,6 +30,7 @@ test("报告装配：话题占比、成员排名、组合、奖项与年度检�
   const {buildReport} = await report
   const source = fixture()
   source.start = "2026-01-01"; source.end = "2026-12-31"; source.groupName = "测试群"
+  source.avatars = {a:"data:image/png;base64,iVBORw0KGgo="}
   const r = await buildReport(source)
   assert.equal(r.kind,"annual")
   assert.equal(r.fileName,"测试群_2026年度群聊总结.pdf")
@@ -38,9 +39,13 @@ test("报告装配：话题占比、成员排名、组合、奖项与年度检�
   assert.equal(r.ranking[0].name,"甲")
   assert.equal(r.pairs.length,1)
   assert.equal(r.memberCards[0].title,"修仙队长")
+  assert.equal(r.memberCards[0].avatar,"data:image/png;base64,iVBORw0KGgo=")
+  assert.equal(r.memberCards[1].avatar,"")
+  assert.equal(r.memberCards[1].initial,"&lt;")
   assert.equal(r.awards[0].title,"凌晨修仙奖")
   assert.equal(r.classics[0].who,"甲")
   assert.equal(r.annual.tang.winnerName,"&lt;乙&gt;")
+  assert.equal(r.annual.tang.winnerAvatar,"")
   // 组合区只包含真实出现过的成员（未匹配成员被过滤；名称已转义）。
   assert.ok(r.pairs.every(p=>[p.a,p.b].every(n=>["甲","&lt;乙&gt;"].includes(n))))
 })
@@ -63,6 +68,7 @@ test("HTML 版面：流式分页、矢量图、转义与年度唐达人优先区
   const source = fixture()
   source.start = "2026-01-01"; source.end = "2026-12-31"; source.groupName = '群名"X"'
   source.hasBackground = true
+  source.avatars = {a:"data:image/png;base64,iVBORw0KGgo="}
   const r = await buildReport(source)
   assert.equal(r.fileName,"群名X_2026年度群聊总结.pdf")
   const html = reportHtml(r)
@@ -84,7 +90,10 @@ test("HTML 版面：流式分页、矢量图、转义与年度唐达人优先区
   assert.ok(html.includes("无新增模型调用"))
   // 雷达图在 PDF 独立 HTML 内自带着色（不依赖对话框 CSS），不再黑块。
   assert.ok(html.includes(".rp-tang-radar .tang-poly {fill:rgb(201 162 39 / .28)"))
-  // 全体成员分析：除未知成员外人人有卡，含本地统计与角色/年度/锐评合并字段。
+  // 头像：有头像的成员卡带圆形 img，无头像回退首字占位；唐达人获奖人同规则。
+  assert.ok(html.includes('class="rp-avatar"'))
+  assert.ok(html.includes('<img src="data:image/png;base64,iVBORw0KGgo=" alt="">'))
+  assert.ok(html.includes('data-initial="&amp;"'))
   assert.ok(html.includes("全体成员分析"))
   assert.ok(r.memberCards.length === 2)
   assert.equal(r.memberCards[0].title,"修仙队长")
