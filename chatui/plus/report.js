@@ -29,14 +29,9 @@ export async function buildReport(source) {
     ({name:escape(name),n,pct:labeled ? (100*n/labeled).toFixed(1) : "0.0"}));
   const counts = new Map();
   for (const m of messages) counts.set(m.user,(counts.get(m.user)||0)+1);
-  const ranking = [...counts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8)
-    .map(([id,n])=>({name:nameOf(id),n}));
   const known = new Set(members.map(m=>m.id));
   const pairs = (network?.pairs || []).filter(p=>p.count>=2 && known.has(p.a) && known.has(p.b))
     .slice(0,6).map(p=>({a:nameOf(p.a),b:nameOf(p.b),count:p.count,mutual:!!p.mutual}));
-  const roles = (ai?.roles?.cards || []).slice(0,6).map(c=>({
-    name:nameOf(c.id), title:escape(c.title), position:escape(c.position),
-    tags:(c.tags||[]).slice(0,3).map(escape)}));
   const quoteLine = id => {
     const m = messages.find(x=>x.id===id);
     return m ? {text:escape((analysisTextOf(m) || "[非文本]").slice(0,80)),who:nameOf(m.user)} : null;
@@ -98,7 +93,9 @@ export async function buildReport(source) {
     kind: annual ? "annual" : "range", groupName: escape(source.groupName || "群聊"),
     range, stats, topics, events:(ai?.topics?.events || []).slice(0,4)
       .map(e=>({title:escape(e.title),summary:escape(e.summary)})),
-    ranking, pairs, roles, classics, awards, annualAwards, statAwards,
+    ranking:[...counts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8)
+      .map(([id,n])=>({name:nameOf(id),n})),
+    pairs, classics, awards, annualAwards, statAwards,
     awardsNote: escape(ai?.annual?.awards?.note || ""),
     awardsError: escape(ai?.annual?.awards?.error || ""),
     funAwardsNote: escape(ai?.fun?.awards?.note || ""),
@@ -156,8 +153,6 @@ export function reportHtml(r) {
   const ring = r.topics.length ? `<div class="rp-ring" style="background:conic-gradient(${ringStyle(r.topics)})"><div class="rp-ring-center">${compact(r.topics.reduce((s,t)=>s+t.n,0))}<small> 条已归类</small></div></div>` : "";
   const topicRows = r.topics.map((t,i)=>`<div class="rp-row"><span class="rp-dot" style="background:${COLORS[i%COLORS.length]}"></span><span class="rp-row-name">${t.name}</span><span class="rp-row-n">${t.n} · ${t.pct}%</span></div>`).join("") || `<p class="rp-empty">该时段暂无话题归类。</p>`;
   const events = r.events.map(e=>`<div class="rp-event"><strong>${e.title}</strong><p>${e.summary}</p></div>`).join("");
-  const rankRows = r.ranking.map(x=>`<div class="rp-row"><span class="rp-row-name">${x.name}</span><span class="rp-row-n">${x.n}</span></div>`).join("");
-  const roleCards = r.roles.map(c=>`<div class="rp-role"><strong>${c.name}</strong><em>${c.title}</em><p>${c.position}</p><div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div></div>`).join("") || `<p class="rp-empty">尚未生成人物卡片。</p>`;
   const pairRows = r.pairs.map(p=>`<div class="rp-row"><span class="rp-row-name">${p.a} × ${p.b}</span><span class="rp-row-n">${p.count} 次${p.mutual?" · 双向":""}</span></div>`).join("");
   const awardCards = r.awards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em><p>${a.citation}</p></div>`).join("") ||
     `<p class="rp-empty">${r.funAwardsError ? "动态奖项生成失败（"+r.funAwardsError+"），重新分析可重试。" :
@@ -251,6 +246,7 @@ section.rp-panel h3 {font-size:9.5pt; color:#0d6b4f; margin-bottom:1.5mm; break-
 .rp-tags span {display:inline-block; border:0.2mm solid #d8e5df; border-radius:1mm; padding:0 1mm; font-size:7pt; color:#5b6f68; margin:0.5mm 0.5mm 0 0}
 .rp-net {width:100%; height:auto; margin-bottom:1.5mm}
 .rp-all-members {grid-column:1/-1}
+.rp-wide {grid-column:1/-1}
 .rp-mgrid {display:grid; grid-template-columns:repeat(3,1fr); gap:2.5mm}
 .rp-member {border:0.3mm solid #d8e5df; border-radius:2mm; padding:1.8mm 2.2mm; break-inside:avoid; min-width:0}
 .rp-member-head {display:flex; justify-content:space-between; gap:2mm; align-items:baseline}
@@ -303,12 +299,8 @@ section.rp-panel h4:first-of-type {margin-top:0}
 ${annualBand}
 <section class="rp-panel"><h3>话题占比与热点</h3><div class="rp-flex">${ring}
 <div class="rp-col">${topicRows}</div></div>${events}</section>
-<section class="rp-panel"><h3>核心成员与人物定位</h3><div class="rp-flex"><div class="rp-col">${rankRows}</div>
-<div class="rp-col">${roleCards}</div></div></section>
-<section class="rp-panel rp-all-members"><h3>全体成员分析（除未知成员外 · ${r.memberCards.length} 人）</h3>
-<div class="rp-mgrid">${memberCards}</div></section>
 <section class="rp-panel"><h3>社交关系网络</h3>${networkSvg(r.pairs)}${pairRows}</section>
-<section class="rp-panel"><h3>趣味颁奖 · 经典语录${r.funArticle ? " · 群聊锐评" : ""}</h3>
+<section class="rp-panel rp-wide"><h3>趣味颁奖 · 经典语录${r.funArticle ? " · 群聊锐评" : ""}</h3>
 ${r.statAwards.length ? `<h4>统计奖项 · 依本地数据评定（全部）</h4>
 <div class="rp-award-grid">${r.statAwards.map(a=>`<div class="rp-award"><strong>✦ ${a.title}</strong><em>${a.winners}</em>
 <span class="rp-basis">${a.basis}</span>${a.speech ? `<p>${a.speech}</p>` : ""}${a.line ? `<div class="rp-quote"><em>样本</em>${a.line.text}<span>—— ${a.line.who}</span></div>` : ""}</div>`).join("")}</div>` : ""}
@@ -319,6 +311,8 @@ ${classicRows.length ? `<h4>经典语录</h4>${classicRows}` : ""}
 ${r.funArticle ? `<h4>群聊锐评</h4><p class="rp-article">${r.funArticle}</p>` : ""}
 </section>
 ${months}${people}
+<section class="rp-panel rp-all-members"><h3>全体成员分析（除未知成员外 · ${r.memberCards.length} 人）</h3>
+<div class="rp-mgrid">${memberCards}</div></section>
 </main>
 ${footer}
 </body></html>`;

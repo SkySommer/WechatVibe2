@@ -37,7 +37,7 @@ test("报告装配：话题占比、成员排名、组合、奖项与年度检�
   assert.equal(r.topics[0].n,3)
   assert.equal(r.ranking[0].name,"甲")
   assert.equal(r.pairs.length,1)
-  assert.equal(r.roles[0].title,"修仙队长")
+  assert.equal(r.memberCards[0].title,"修仙队长")
   assert.equal(r.awards[0].title,"凌晨修仙奖")
   assert.equal(r.classics[0].who,"甲")
   assert.equal(r.annual.tang.winnerName,"&lt;乙&gt;")
@@ -71,6 +71,9 @@ test("HTML 版面：单页 CSS、矢量图、转义与年度唐达人优先区�
   assert.ok(html.includes("break-inside:avoid"))
   assert.ok(!html.includes("-webkit-line-clamp") && !html.includes("209.5mm"))
   assert.ok(html.includes("月度小结") && html.includes("成员一句话年度总结"))
+  // 与全体成员分析重复的「核心成员与人物定位」面板已移除，不再双份呈现。
+  assert.ok(!html.includes("核心成员与人物定位"))
+  assert.ok(html.includes("全体成员分析"))
   assert.ok(!html.includes("<script"))
   // 危险字符与 HTML 结构一律转义。
   assert.ok(html.includes("群名&quot;X&quot;") && !html.includes('群名"X"'))
