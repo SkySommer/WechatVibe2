@@ -5,9 +5,30 @@ import {analysisTextOf} from "./mentions.js";
 import {topWords} from "./topics.js";
 import {analyzeAwards, renderAwards} from "./awards.js";
 import {analyzeTang, renderTang, canRefreshScores} from "./tang.js";
+import {memberRadarMap,needsMemberRadars,supplementMemberRadars} from "./member-tang.js";
 export {canRefreshScores};
+export const needsScoreSupplement=(ctx,value)=>canRefreshScores(value?.tang)||needsMemberRadars(ctx,value);
+export async function refreshAnnualScores(ctx) {
+  const original=ctx.prior;
+  let value=original;
+  if(canRefreshScores(original?.tang)){
+    try {
+      value=await refreshTangScores(ctx);
+      await ctx.checkpoint?.(value,false);
+    } catch(error) {
+      ctx.signal?.throwIfAborted();
+      if(!needsMemberRadars(ctx,value))throw error;
+      value={...value,tangScoresRetry:true};
+      await ctx.checkpoint?.(value,false);
+      // A failed old shortlist supplement cannot prevent independent personal
+      // charts from being completed; the original award stays untouched.
+    }
+  }
+  return supplementMemberRadars(ctx,value);
+}
 export async function refreshTangScores(ctx) {
-  return {...ctx.prior,tang:await analyzeTang({...ctx,refreshScores:true})};
+  const {tangScoresRetry,...prior}=ctx.prior;
+  return {...prior,tang:await analyzeTang({...ctx,refreshScores:true,refreshScoresForce:!!tangScoresRetry})};
 }
 import {el} from "./roles.js";
 import {captureRefs,rebindMemberRefs,hasMemberRefs,commonLegacyRefs} from "./report-member-refs.js";
@@ -147,7 +168,12 @@ export async function analyze(ctx) {
   let tang;
   try { tang = await analyzeTang({...ctx,annual:true}); }
   catch (error) { tang = {months:{},error:String(error?.message || error).slice(0,80)}; }
-  return {...accumulated,tang};
+  const completed={...accumulated,tang};
+  // Save the core annual result before optional scoring. A stop/failure here
+  // must not discard the year's synthesis, award selection or completed charts.
+  ctx.signal?.throwIfAborted();
+  await ctx.checkpoint?.(completed,false);
+  return supplementMemberRadars(ctx,completed);
 }
 
 function normalizeYear(result,{aliases,pool}) {
@@ -330,5 +356,7 @@ export async function render(root,ctx) {
   }
   if (ai.awards) renderAwards(board,ctx,ai.awards);
   if (ai.tang) renderTang(board,ctx,ai.tang);
+  if(needsMemberRadars(ctx,ai))board.append(el("p","an-note","部分成员尚无年度六维评分。点击「本页 AI 分析」仅补齐成员评分，不重做年度总结。"));
+  else if(memberRadarMap(ai).size)board.append(el("p","an-note","年度成员六维评分已保存，导出 PDF 可查看个人雷达图。"));
   if (ai.ending) board.append(el("p","an-ending",ai.ending));
 }

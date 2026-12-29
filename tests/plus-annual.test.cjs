@@ -50,7 +50,7 @@ test("年度分析：逐月小结+全年综合，模型只见成员编号与编�
   // 本测试的模型桩不产出事件，终评按设计跳过（证据不足不评选）。
   assert.deepEqual(calls.map(c=>c.key),
     ["annual-month-v1","annual-month-v1","annual-summary-v1","annual-awards-v1",
-     "tang-month-v1","tang-month-v1"])
+     "tang-month-v1","tang-month-v1","tang-members-v1"])
   assert.equal(calls[0].data.月份,"2026-01")
   // 模型数据不含真实昵称/ID。
   for (const {data} of calls) assert.ok(!JSON.stringify(data).includes("甲") && !JSON.stringify(data).includes('"a"'))
@@ -79,7 +79,7 @@ test("年度分析断点续传：已有月度小结不再重发，缺失月份�
   }
   const value = await analyze(ctx)
   // 唐达人月度批次也按 data.月份 记录（无事件 → 不进终评）。
-  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1","2026-01","2026-03"])
+  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1","2026-01","2026-03","tang-members-v1"])
   assert.equal(value.months["2026-01"],"一月小结（缓存）")
   assert.equal(value.months["2026-03"],"三月小结。")
 })

@@ -13,7 +13,7 @@ LIGHT_KEYS = ("topics-v1", "member_summaries", "annual-month-v1", "tang-month-v1
 
 # Keys that receive the FULL culture background instead of the condensed
 # summary: annual deep analyses and the final Tang-person review.
-DEEP_KEYS = ("annual-month-v1", "annual-summary-v1", "annual-awards-v1", "tang-final-v1")
+DEEP_KEYS = ("annual-month-v1", "annual-summary-v1", "annual-awards-v1", "tang-final-v1", "tang-members-v1")
 
 SUMMARY_KEY = "background-summary"
 SUMMARY_INSTRUCTION = ("请把以下群聊文化背景资料提炼为一份不超过800字的「分析语境摘要」："
@@ -58,7 +58,7 @@ def analyze(backend, request):
             or request.get("key") not in ("topics-v1", "network", "fun", "roles", "comments",
                                           "member_summaries", "awards-v1", "annual-month-v1",
                                           "annual-summary-v1", "annual-awards-v1",
-                                          "tang-month-v1", "tang-final-v1", SUMMARY_KEY)
+                                          "tang-month-v1", "tang-final-v1", "tang-members-v1", SUMMARY_KEY)
             or tier not in (None, "heavy", "light")
             or (tier == "light" and request.get("key") not in LIGHT_KEYS)
             or not isinstance(request.get("data"), (dict, list))

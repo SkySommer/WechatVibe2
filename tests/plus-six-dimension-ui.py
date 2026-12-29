@@ -22,10 +22,10 @@ with sync_playwright() as p:
     page.evaluate("""async () => {
       const {openPlus}=await import('/plus/index.js');
       const {prepare}=await import('/plus/worker.js');
-      const roster=[{id:'a',name:'模拟甲'},{id:'b',name:'模拟乙'}];
+      const roster=[{id:'a',name:'模拟甲'},{id:'b',name:'模拟乙'},{id:'c',name:'模拟丙'}];
       const time=+new Date(2026,0,4,10);
-      const raw=Array.from({length:6},(_,i)=>({id:String(i),senderId:i%2?'b':'a',
-        replyToUser:i%2?'a':'b',historyCursor:String(i),time:time+i*1000,text:'合成素材'+i,type:'文本'}));
+      const raw=Array.from({length:6},(_,i)=>({id:String(i),senderId:roster[i%3].id,
+        replyToUser:roster[(i+1)%3].id,historyCursor:String(i),time:time+i*1000,text:'合成素材'+i,type:'文本'}));
       const stats=prepare(raw,roster);
       // Legacy shared stats contain stale/missing avatars; current roster has new URLs.
       stats.members.find(m=>m.id==='a').avatar='http://wx.qlogo.cn/mock/old';
@@ -48,7 +48,12 @@ with sync_playwright() as p:
           throw Error('不应读取或改写其他缓存：'+args.action);
         },ask:async req=>{
           calls.push(req.key);
-          if(req.key!=='tang-final-v1'||!req.approved||!req.instruction.includes('仅补充'))throw Error('非补评请求');
+          if(!req.approved)throw Error('未批准');
+          if(req.key==='tang-members-v1'){
+            if(req.data.成员.length!==1)throw Error('重复评价候选人');
+            return {members:[{member:req.data.成员[0].编号,radar:{...radar,抽象程度:66},evidence:[1]}]};
+          }
+          if(req.key!=='tang-final-v1'||!req.instruction.includes('仅补充'))throw Error('非补评请求');
           return {candidateScores:[{member:req.data.已确定冠军,radar},
             {member:req.data.候选人.find(x=>x.编号!==req.data.已确定冠军).编号,radar:{抽象程度:99,原创能力:90,
             传染能力:100,单位消息唐度:12,正经反差:85,精神内核:90}}]};
@@ -71,20 +76,21 @@ with sync_playwright() as p:
     assert page.evaluate("calls.length===0")
     page.on("dialog", lambda d: d.accept())
     page.click(".wp-ai")
-    page.wait_for_function("saved.ai.annual.value.tang.candidateScores?.length===2")
+    page.wait_for_function("saved.ai.annual.value.tang.candidateScores?.length===2 && saved.ai.annual.value.memberRadars?.rows?.length===1")
     page.locator(".wp-ai:enabled").wait_for()
-    assert page.evaluate("""JSON.stringify(calls)==='["tang-final-v1"]' &&
+    assert page.evaluate("""JSON.stringify(calls)==='["tang-final-v1","tang-members-v1"]' &&
       saved.ai.annual.value.narrative===original.narrative &&
       saved.ai.annual.value.tang.winner===original.tang.winner &&
       saved.ai.annual.value.tang.citation===original.tang.citation""")
     page.click(".wp-export")
     page.wait_for_function("exports.length===2")
-    assert page.evaluate("""calls.length===1 &&
+    assert page.evaluate("""calls.length===2 &&
       (exports[1].html.match(/class="rp-dimension-card"/g)||[]).length===6 &&
+      (exports[1].html.match(/class="rp-tang-radar rp-member-radar"/g)||[]).length===3 &&
       exports[1].html.includes("报告乙") && exports[1].html.includes("并列第一")""")
     page.locator(".wp-ai:enabled").wait_for()
     page.click(".wp-ai")
-    assert page.evaluate("calls.length===1")
+    assert page.evaluate("calls.length===2")
     page.click(".wp-alias")
     alias_fields=page.locator('.wp-alias-row[data-id="a"] input')
     alias_fields.nth(2).fill("新报告甲")
@@ -92,7 +98,7 @@ with sync_playwright() as p:
     page.get_by_text("昵称映射已保存",exact=False).wait_for()
     page.locator(".wp-export").click()
     page.wait_for_function("exports.length===3")
-    assert page.evaluate("calls.length===1 && exports[2].html.includes('新报告甲与模拟乙完成旧年度正文')")
+    assert page.evaluate("calls.length===2 && exports[2].html.includes('新报告甲与模拟乙完成旧年度正文')")
     browser.close()
 server.shutdown()
 print("legacy refresh / cancellation / existing champion / alias / repeated zero-call PDF export: PASS")

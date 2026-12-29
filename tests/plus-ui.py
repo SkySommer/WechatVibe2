@@ -73,6 +73,8 @@ with sync_playwright() as p:
             reason:'多次在日出前发起集合',citation:'太阳还没起床，他已经把坐标发进群里。',evidence:{n:1}}]};
           if(key==='tang-month-v1') return {events:[{title:'日出前集合令',origin:'成员1',
             supporters:['成员2'],target:null,ids:[1,2,3],quote:1}]};
+          if(key==='tang-members-v1') return {members:data.成员.map(m=>({member:m.编号,
+            radar:{抽象程度:72,原创能力:64,传染能力:66,单位消息唐度:55,正经反差:61,精神内核:70},evidence:[1]}))};
           if(key==='tang-final-v1') return {winner:'成员1',title:'日出指挥官',reason:'低频但每条都决定全群行程',
             citation:'他一年只说了几句话，但每一句都改变了八个人的起床时间。用最正经的语气干最抽象的事，日出之前他是群里的太阳。这种把朋友从被窝里钓出来的执着，正是唐的精神内核。',
             radar:{'抽象程度':82,'原创能力':78,'传染能力':85,'单位消息唐度':90,'正经反差':88,'精神内核':80},

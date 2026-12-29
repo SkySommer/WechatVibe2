@@ -104,6 +104,23 @@ class GroupBackgroundTests(unittest.TestCase):
             self.assertEqual(self.analyzer.model_generate.call_count, 2)
             self.assertIn("改动后的全文背景", self.analyzer.model_generate.call_args.args[4])
 
+    def test_member_tang_scores_use_deep_background_and_cache(self):
+        generate = self.analyzer.model_generate = Mock(return_value={"text": '{"members":[]}'})
+        account = self.source.account
+        store = self.backend._scoped_identity()[2]
+        store.group_background_save(account, "g@chatroom", "完整唐人文化",
+                                    summary="简短摘要", summary_digest="d" * 64)
+        body = dict(account=account, user="g@chatroom", key="tang-members-v1",
+                    instruction="六维补评", data={"成员": []}, approved=True,
+                    sourceId=self.activate()["sourceId"])
+        analyze(self.backend, body)
+        self.assertIn("完整唐人文化", generate.call_args.args[4])
+        self.assertNotIn("简短摘要", generate.call_args.args[4])
+        analyze(self.backend, body)
+        self.assertEqual(generate.call_count, 1)
+        with self.assertRaises(ValueError):
+            analyze(self.backend, dict(body, tier="light"))
+
     def test_summarize_background_pipeline_and_validation(self):
         generate = self.analyzer.model_generate = Mock(return_value={"text": '{"summary":"%s"}' % LONG_SUMMARY})
         account = self.source.account

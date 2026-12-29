@@ -2,6 +2,7 @@
 // already-loaded analysis state — no model calls, no network. The layout flows
 // across as many pages as the content needs (no single-page constraint).
 import {overviewOf,legacyAnnualMemberRefs} from "./annual.js";
+import {memberRadarMap} from "./member-tang.js";
 import {radarSvg, dimensionLeaders, canRefreshScores, legacyTangMemberRefs} from "./tang.js";
 import {analysisTextOf} from "./mentions.js";
 import {clean, stats as rolesStats} from "./roles.js";
@@ -120,6 +121,7 @@ export async function buildReport(source) {
     `${source.groupName}_${source.start}至${source.end}_群聊分析.pdf`;
   // Full per-member cards: everyone with an attributable id except the phantom
   // unknown, merging local counts with roles/portrait titles and annual lines.
+  const radarById = annual ? memberRadarMap(ai.annual) : new Map();
   const cardById = new Map((ai?.roles?.cards || []).map(c=>[c.id,c]));
   const lineById = new Map((ai?.annual?.perMember || []).map(r=>[r.user,r.line]));
   const commentById = new Map((ai?.fun?.comments || []).map(c=>[c.id,c.text]));
@@ -139,6 +141,7 @@ export async function buildReport(source) {
       name:nameOf(id), n,
       avatarIndex:avatarIndex(id), initial:initialOf(name),
       days:daysById.get(id)?.size || 0,
+      ...(annual ? {radar:radarById.get(id)?.radar || null,radarInsufficient:!!radarById.get(id)?.insufficient} : {}),
       title:safeProse(card?.title || ""), position:safeProse(card?.position || ""),
       tags:(card?.tags || []).slice(0,3).map(s=>safeProse(s)),
       review:safeProse(card?.review || ""),
@@ -228,7 +231,7 @@ export function reportHtml(r) {
     }
     flush(); return asArray ? rows : rows.join("");
   };
-  const memberClass = c => {const n=[c.name,c.title,c.position,...c.tags,c.review,c.line,c.comment].join("").length;return n>800 ? " rp-long" : n>280 ? " rp-wide-card" : "";};
+  const memberClass = c => {const n=[c.name,c.title,c.position,...c.tags,c.review,c.line,c.comment].join("").length;return n>(c.radar?620:800) ? " rp-long" : n>280 ? " rp-wide-card" : "";};
   const withHeading = (label, cards, fallback="") => {
     const [first,...rest] = cardRows(cards,true);
     const title=`<h4>${caption(label)}</h4>`;
@@ -284,15 +287,27 @@ export function reportHtml(r) {
         <div class="rp-annual-awards">${withHeading("年度奖项",r.annualAwards.map(awardCard),`<p class="rp-empty">${r.awardsError ? "年度奖项生成失败（"+r.awardsError+"），重新分析可重试。" : r.awardsNote || "暂无年度奖项。"}</p>`)}</div>
       </div>
     </section>`;
+  function memberOverview(c) {
+    const title=c.title ? `<em>${c.title}</em>` : "";
+    const position=c.position ? `<p class="rp-member-line">${c.position}</p>` : "";
+    const tags=c.tags.length ? `<div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div>` : "";
+    const tail=(c.review ? `<p class="rp-member-line">${c.review}</p>` : "")+
+      (c.line ? `<p class="rp-member-line rp-member-annual">年度：${c.line}</p>` : "")+
+      (c.comment ? `<p class="rp-member-line rp-member-comment">${c.comment}</p>` : "");
+    if(!r.annual)return title+position+tags+tail;
+    if(!c.radar)return title+position+tags+`<p class="rp-member-radar-note">${c.radarInsufficient?"六维唐度 · 素材不足，未评分":"六维唐度 · 暂无评分，请在年度总结页补评"}</p>`+tail;
+    const chart=`<div class="rp-tang-radar rp-member-radar"><strong>年度六维唐度</strong>${radarSvg(c.radar)}<span>AI 趣味评价 · 满分 100</span></div>`;
+    // Flow genuinely long text independently rather than forcing it into a
+    // narrow grid alongside an indivisible chart.
+    const wide=memberClass(c)===" rp-wide-card";
+    const compact=(c.position+title+c.tags.join("")).length<=190;
+    const left=wide?title+position+tags+tail:compact?title+position+tags:title;
+    return `<div class="rp-member-overview${left?"":" rp-radar-only"}">${left?`<div class="rp-member-overview-copy">${left}</div>`:""}${chart}</div>`+(wide?"":(compact?"":position+tags)+tail);
+  }
   const memberCards = cardRows(r.memberCards.map(c=>`
     <div class="rp-member${memberClass(c)}" style="--member-accent:${memberColor(c.name)}">
       <div class="rp-member-head"><span class="rp-avatar" data-initial="${c.initial}">${avatarMarker(c.avatarIndex)}</span><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
-      ${c.title ? `<em>${c.title}</em>` : ""}
-      ${c.position ? `<p class="rp-member-line">${c.position}</p>` : ""}
-      ${c.tags.length ? `<div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div>` : ""}
-      ${c.review ? `<p class="rp-member-line">${c.review}</p>` : ""}
-      ${c.line ? `<p class="rp-member-line rp-member-annual">年度：${c.line}</p>` : ""}
-      ${c.comment ? `<p class="rp-member-line rp-member-comment">${c.comment}</p>` : ""}
+      ${memberOverview(c)}
     </div>`),true);
   const lastMember = memberCards.pop() || "";
   const footer = `

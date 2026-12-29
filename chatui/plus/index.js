@@ -227,11 +227,11 @@ export function openPlus(host) {
       return progress("至少需要两人、五条消息才能生成群聊众生相。");
     const prior = records[slot()];
     const complete = prior && !prior.partial && prior.size===ctx.messages.length;
-    const scoresOnly = !reset && tab==="annual" && complete && annual.canRefreshScores(prior.value?.tang);
+    const scoresOnly = !reset && tab==="annual" && complete && annual.needsScoreSupplement(ctx,prior.value);
     if (!reset && complete && !scoresOnly) return progress("已加载缓存，无需重复分析。");
     if (!host.model) return progress("本地统计可用。生成内容请先在原模型菜单中选择 API 模型。");
     if (!confirm(scoresOnly ?
-      "授权将"+range+"的已有年度候选事件素材发送至 "+host.model+"，仅补充六维单项评分？保留原年度总结和总冠军。" :
+      "授权将"+range+"的已有年度候选事件素材发送至 "+host.model+"，仅补充缺失的候选人与全体成员六维评分？复用已有评分，保留原年度总结和总冠军。" :
       "授权将"+range+"的本页分析素材（可能含聊天原文、昵称、画像和互动统计）分批发送至 "+host.model+"？"+(reset?"本次将跳过已有缓存。":"相同批次将优先复用缓存。"))) return;
     run(async signal=>{
       const job = tab === "fun" ? style.value : tab;
@@ -241,15 +241,16 @@ export function openPlus(host) {
         const record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
         await cache({action:"save",feature:tab,style:style.value,value:record});
         records[job] = record;
+        if(tab==="annual"&&!partial)ctx.ai.annual=value;
         signal.throwIfAborted();
       }
       let batch = 0;
-      async function ask(key,instruction,data) {
+      async function ask(key,instruction,data,options={}) {
         requireRunning(host,signal);
         const detail = get("[role=status]");
         if (!detail.textContent.includes("/")) progress("正在分析 · 第 "+(batch+1)+" 批");
         batch++;
-        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch};
+        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || options.force===true || failedBatch.get(job) === batch};
         if (host.lightSourceId && lightKeys.has(key)) body.tier = "light";
         const result = await host.ask(body,signal);
         signal.throwIfAborted();
@@ -257,7 +258,7 @@ export function openPlus(host) {
       }
       let value;
       try {
-        const analysis = scoresOnly ? annual.refreshTangScores : tabs[tab].analyze;
+        const analysis = scoresOnly ? annual.refreshAnnualScores : tabs[tab].analyze;
         value = await analysis({...ctx,signal,ask,checkpoint,prior:reset ? undefined : prior?.value,style:style.value});
         failedBatch.delete(job);
       } catch (error) {

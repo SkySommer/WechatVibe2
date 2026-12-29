@@ -172,6 +172,17 @@ p {orphans:2;widows:2;white-space:pre-wrap}
 .rp-tang-head .rp-avatar {position:relative;width:18mm;height:18mm;border-radius:50%;flex:0 0 auto;align-self:center;
   background:var(--gold);display:grid;place-items:center;border:.6mm solid var(--paper);box-shadow:0 0 0 .3mm var(--gold)}
 .rp-tang-head .rp-avatar::before {content:attr(data-initial);color:#fff;font-size:16pt;font-weight:700}
+/* Each annual member uses the exact same labeled radar SVG and 0–100 scale
+   as the award. Short identity summaries sit beside it; long copy flows. */
+.rp-member-overview {display:grid;grid-template-columns:minmax(0,1fr) 63mm;gap:2mm;align-items:start;break-inside:avoid;margin:1.4mm 0}
+.rp-member-overview-copy {min-width:0}
+.rp-member-overview.rp-radar-only {grid-template-columns:1fr}
+.rp-member-radar {margin:0;padding:1.2mm 0;background:var(--gold-bg);border:.2mm solid var(--line);min-width:0;justify-self:end;width:63mm;max-width:100%;break-inside:avoid}
+.rp-radar-only .rp-member-radar {justify-self:center}
+.rp-member-radar svg {width:61mm;max-width:100%;height:auto;display:block;margin:auto}
+.rp-member-radar strong {display:block;font-size:9.5pt;color:var(--gold);line-height:1.15}
+.rp-member-radar span {display:block;color:var(--muted);font-size:8pt;line-height:1.25}
+.rp-member-radar-note {margin:1.2mm 0;color:var(--muted);font-size:9pt;break-inside:avoid}
 .rp-member-comment {border-left:.5mm solid var(--member-accent);padding-left:2mm;color:var(--muted)}
 .rp-article {margin-top:1mm}.rp-empty {color:var(--muted);font-style:italic}
 .rp-all-members {padding-bottom:0 !important;margin-bottom:0}.rp-report-ending {break-inside:avoid;padding-bottom:0;margin-bottom:0}.rp-report-ending.rp-ending-long {break-inside:auto}.rp-report-ending>.rp-card-row:last-of-type {margin-bottom:0}

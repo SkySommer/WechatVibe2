@@ -25,6 +25,11 @@ function fixture({name='虚构测试群',annual=false,n=10,heavy=false,missing=f
    tang.candidateScores=[{user:tang.winner,radar:tang.radar},
      {user:names[0],radar:{抽象程度:97,原创能力:72,传染能力:79,单位消息唐度:70,正经反差:92,精神内核:90}},
      {user:names[1],radar:{抽象程度:97,原创能力:67,传染能力:98,单位消息唐度:80,正经反差:80,精神内核:95}}];
+   // Synthetic only: distinct scores for all other active members so the
+   // printable card layout is exercised without any real model calls.
+   ai.annual.memberRadars={rows:names.filter(id=>!tang.candidateScores.some(r=>r.user===id)).map((id,i)=>({
+     user:id,radar:{抽象程度:45+i%40,原创能力:52+(i*7)%40,传染能力:35+(i*9)%55,
+       单位消息唐度:55+(i*3)%40,正经反差:33+(i*8)%62,精神内核:60+(i*5)%36},evidence:[]})),failed:[]};
  }
  const roster=avatarJpeg?members.map((m,i)=>({id:m.id,name:m.name,avatar:i%4===0||i%4===3?'https://wx.qlogo.cn/mock/valid':i%4===1?'https://wx.qlogo.cn/mock/missing':''})):undefined;
  if(avatarJpeg && members[2]) members[2].name='👩‍🔬模拟头像空缺';

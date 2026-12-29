@@ -241,3 +241,24 @@ test("旧缓存只还原可证明的编号，保留消息原文中的成员字�
  source.messages[4].text="原话：成员123";
  assert.match(reportHtml(await buildReport(source)),/原话：成员123/);
 });
+
+test("每位年度成员卡使用本人雷达，复用候选分，未知未评，不影响非年度报告",async()=>{
+ const {buildReport,reportHtml}=await report;
+ const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"唐人街",hasBackground:true});
+ const winnerRadar=source.ai.annual.tang.radar,otherRadar={...winnerRadar,抽象程度:32,传染能力:100};
+ source.ai.annual.memberRadars={rows:[{user:"a",radar:otherRadar,evidence:["0"]}]};
+ let r=await buildReport(source),html=reportHtml(r);
+ assert.deepEqual(r.memberCards[0].radar,otherRadar);
+ assert.deepEqual(r.memberCards[1].radar,winnerRadar);
+ assert.equal((html.match(/class="rp-tang-radar rp-member-radar"/g)||[]).length,2);
+ assert.equal((html.match(/class="tang-radar"/g)||[]).length,3);
+ assert.ok(html.includes("抽象程度 32")&&html.includes("传染能力 100"));
+ source.ai.annual.memberRadars={rows:[{user:"a",insufficient:true}]};
+ r=await buildReport(source);html=reportHtml(r);
+ assert.ok(html.includes("素材不足，未评分"));
+ assert.equal((html.match(/class="rp-tang-radar rp-member-radar"/g)||[]).length,1);
+ delete source.ai.annual;
+ html=reportHtml(await buildReport(source));
+ assert.ok(!html.includes('class="rp-tang-radar rp-member-radar"'));
+ assert.ok(!html.includes('class="rp-member-radar-note"'));
+});

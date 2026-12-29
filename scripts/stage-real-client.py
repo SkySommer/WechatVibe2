@@ -69,7 +69,7 @@ PUBLIC_FILES = (
     "chatui/plus/network.js", "chatui/plus/network.css", "chatui/plus/topics.js",
     "chatui/plus/topics.css", "chatui/plus/roles.js", "chatui/plus/fun.js", "chatui/plus/cards.css",
     "chatui/plus/summaries.js", "chatui/plus/mentions.js", "chatui/plus/awards.js", "chatui/plus/tang.js",
-    "chatui/plus/annual.js", "chatui/plus/annual.css", "chatui/plus/report.js", "chatui/plus/report-design.js", "chatui/plus/report-member-refs.js",
+    "chatui/plus/annual.js", "chatui/plus/annual.css", "chatui/plus/report.js", "chatui/plus/report-design.js", "chatui/plus/report-member-refs.js", "chatui/plus/member-tang.js",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "chatui/index.html",
     "chatui/app.js", "chatui/message-labels.js", "chatui/message-insight-adapters.js", "chatui/view-state.js", "chatui/style.css", "chatui/kaomoji.js",
     "chatui/data/analysis-catalog.json", "chatui/assets/wechatvibe-icon.png",
