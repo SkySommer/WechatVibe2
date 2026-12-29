@@ -14,15 +14,36 @@ const memberColor = name => MEMBER_COLORS[Array.from(name).reduce((h,c)=>(h*31+c
 const escape = v => String(v ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const compact = n => n >= 10000 ? (n/10000).toFixed(1)+"万" : String(n||0);
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh-CN",{granularity:"grapheme"}) : null;
+const initialOf = name => {
+  const raw = String(name || "").trim();
+  return escape((segmenter ? segmenter.segment(raw)[Symbol.iterator]().next().value?.segment : Array.from(raw)[0]) || "?");
+};
+const avatarMarker = index => Number.isInteger(index) && index>=0 ? `<!--wv-report-avatar:${index}-->` : "";
+
 
 export async function buildReport(source) {
   const {messages,members,network,ai} = source;
   const annual = !!ai?.annual;
   const who = id => members.find(m=>m.id===id)?.name || "未知成员";
   const nameOf = id => escape(who(id));
-  // 头像为微信 CDN 直链：打印窗口在无拦截器的独立会话里原生加载 <img>，
-  // loadFile 的 load 事件等待图片完成；离线/失效时由首字占位圆兜底。
-  const avatars = source.avatars || {};
+  // Match current roster by stable member id, not alias or cached display name.
+  // URLs are kept separately from HTML; the desktop host embeds only verified
+  // local thumbnails after the save dialog. Empty/missing slots stay initials.
+  const roster = new Map((source.roster || []).map(m=>[m.id,m]));
+  const byMember = new Map(members.map(m=>[m.id,m]));
+  const avatarSources = [], avatarIndexes = new Map();
+  function avatarIndex(id) {
+    if (avatarIndexes.has(id)) return avatarIndexes.get(id);
+    const current=roster.get(id), cached=byMember.get(id);
+    const urls=[...new Set([current?.avatar,...(Array.isArray(current?.avatarCandidates)?current.avatarCandidates:[]),
+      cached?.avatar,...(Array.isArray(cached?.avatarCandidates)?cached.avatarCandidates:[])]
+      .filter(url=>typeof url==="string" && url.length<=2048 && /^https?:\/\//i.test(url)))].slice(0,4);
+    if (!urls.length || avatarSources.length>=500) return null;
+    const index=avatarSources.length;
+    avatarIndexes.set(id,index);avatarSources.push(urls);
+    return index;
+  }
   // Topic shares come from the stored label map — one pass, no tokenizing.
   const labels = ai?.topics?.labels || {};
   const topicCounts = new Map();
@@ -64,7 +85,7 @@ export async function buildReport(source) {
   const stats = overviewOf(messages);
   const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable && !ai.annual.tang.error && ai.annual.tang.winner ?
     {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner),
-      winnerAvatar: escape(avatars[ai.annual.tang.winner] || ""),
+      winnerAvatarIndex: avatarIndex(ai.annual.tang.winner), winnerInitial: initialOf(who(ai.annual.tang.winner)),
       leaders: dimensionLeaders(ai.annual.tang).map(row=>({...row,winners:row.winners.map(nameOf)})),
       canRefreshScores: canRefreshScores(ai.annual.tang)} : null;
   const range = `${source.start} 至 ${source.end}`;
@@ -90,7 +111,7 @@ export async function buildReport(source) {
     const card = cardById.get(id);
     return [{
       name:nameOf(id), n,
-      avatar:escape(avatars[id] || ""), initial:escape(name.trim().charAt(0) || "?"),
+      avatarIndex:avatarIndex(id), initial:initialOf(name),
       days:daysById.get(id)?.size || 0,
       title:escape(card?.title || ""), position:escape(card?.position || ""),
       tags:(card?.tags || []).slice(0,3).map(escape),
@@ -100,7 +121,7 @@ export async function buildReport(source) {
     }];
   });
   return {
-    theme: reportTheme(source), kind: annual ? "annual" : "range", groupName: escape(source.groupName || "群聊"),
+    avatarSources, theme: reportTheme(source), kind: annual ? "annual" : "range", groupName: escape(source.groupName || "群聊"),
     range, stats, topics, events:(ai?.topics?.events || []).slice(0,4)
       .map(e=>({title:escape(e.title),summary:escape(e.summary)})),
     ranking:[...counts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8)
@@ -225,7 +246,7 @@ export function reportHtml(r) {
     <section class="rp-annual">
       ${r.annual.tang ? `
       <div class="rp-tang${String(r.annual.tang.reason||"").length<700 ? " rp-tang-compact":""}">
-        <div class="rp-tang-head">${themed ? medal():""}<span class="rp-avatar rp-avatar-winner" data-initial="${escape(String(r.annual.tang.winnerName||"").trim().charAt(0) || "?")}">${r.annual.tang.winnerAvatar ? `<img src="${r.annual.tang.winnerAvatar}" alt="">` : ""}</span><div><span class="rp-tang-kicker">✦ 年度头号大奖</span><h3>${themed?"唐人街年度最高荣誉 · 年度唐达人":"年度唐达人"}</h3>
+        <div class="rp-tang-head">${themed ? medal():""}<span class="rp-avatar rp-avatar-winner" data-initial="${r.annual.tang.winnerInitial}">${avatarMarker(r.annual.tang.winnerAvatarIndex)}</span><div><span class="rp-tang-kicker">✦ 年度头号大奖</span><h3>${themed?"唐人街年度最高荣誉 · 年度唐达人":"年度唐达人"}</h3>
           <strong>${r.annual.tang.winnerName}</strong><em>${r.annual.tang.title}</em></div></div>
         <p class="rp-tang-reason">${escape(r.annual.tang.reason)}</p>
         <div class="rp-tang-radar">${radarSvg(r.annual.tang.radar)}</div>
@@ -238,7 +259,7 @@ export function reportHtml(r) {
     </section>`;
   const memberCards = cardRows(r.memberCards.map(c=>`
     <div class="rp-member${memberClass(c)}" style="--member-accent:${memberColor(c.name)}">
-      <div class="rp-member-head"><span class="rp-avatar" data-initial="${c.initial}">${c.avatar ? `<img src="${c.avatar}" alt="">` : ""}</span><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
+      <div class="rp-member-head"><span class="rp-avatar" data-initial="${c.initial}">${avatarMarker(c.avatarIndex)}</span><strong>${c.name}</strong><span>${c.n} 条 · ${c.days} 天</span></div>
       ${c.title ? `<em>${c.title}</em>` : ""}
       ${c.position ? `<p class="rp-member-line">${c.position}</p>` : ""}
       ${c.tags.length ? `<div class="rp-tags">${c.tags.map(t=>`<span>${t}</span>`).join("")}</div>` : ""}
@@ -254,7 +275,7 @@ export function reportHtml(r) {
       ${r.annual?.motto ? `<span class="rp-motto">生活既已如此，何不当个唐人？</span>` : ""}
     </div></footer>`;
   const year = /^(\d{4})-.* 至 \1-/.exec(r.range)?.[1] || "";
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${r.groupName} 群聊分析报告</title><style>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"><title>${r.groupName} 群聊分析报告</title><style>
 ${reportCss}
 </style></head><body class="${r.annual?"annual":"range"}${themed?" tang":""}">
 <header><div class="rp-masthead"><div>

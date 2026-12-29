@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, session, shell, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, session, shell, screen, net, nativeImage } = require("electron");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -173,7 +173,8 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
     });
 
     // Multi-page A4 landscape report composed in the renderer from already-loaded
-    // analysis state; the sheet only prints it. No model, no network.
+    // analysis state; after the save dialog, bounded CDN thumbnail resolution
+    // precedes a network-disabled print. No model calls.
     ipcMain.handle("real-client:export-plus-pdf", async (event, payload) => {
       if (!trustedFrame(event) || selfTest || !payload || typeof payload !== "object" ||
           typeof payload.html !== "string" || !payload.html.trim() ||
@@ -185,6 +186,15 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       });
       if (choice.canceled || !choice.filePath ||
           path.dirname(path.resolve(choice.filePath)) === path.parse(choice.filePath).root) return { saved: false };
+      const {resolveAvatars,embedAvatars,toThumbnail} = require("./report-avatars.cjs");
+      let images=[];
+      try {
+        images=await resolveAvatars(payload.avatarSources,{
+          fetchImpl:(url,options)=>net.fetch(url,options),
+          decode:buffer=>toThumbnail(nativeImage,buffer),
+        });
+      } catch { /* Avatar failure must not stop the report. */ }
+      const reportHtml=embedAvatars(payload.html,images);
       const sheet = new BrowserWindow({
         show: false, frame: false, disableAutoHideCursor: true,
         webPreferences: {
@@ -201,8 +211,15 @@ if (process.platform !== "win32" || !url || (!selfTest && !/^[a-f0-9]{64}$/.test
       // temp file + loadFile instead (data: URLs cap out far below the payload cap).
       const tempHtml = path.join(app.getPath("temp"),
         `wechatvibe-report-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.html`);
-      await fs.promises.writeFile(tempHtml, payload.html, "utf8");
+      // No remote resources may be requested by the print renderer, including
+      // when a supplied image URL was stale or malicious. Data and the temp
+      // file are local; generated HTML also carries an img-src data: CSP.
+      sheet.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
+        try { callback({cancel:!["file:","data:"].includes(new URL(details.url).protocol)}); }
+        catch { callback({cancel:true}); }
+      });
       try {
+        await fs.promises.writeFile(tempHtml, reportHtml, "utf8");
         await sheet.webContents.loadFile(tempHtml);
         const pdf = await sheet.webContents.printToPDF({
           landscape: true, printBackground: true, preferCSSPageSize: true, pageSize: "A4",

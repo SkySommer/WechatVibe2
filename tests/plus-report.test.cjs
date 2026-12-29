@@ -30,7 +30,7 @@ test("报告装配：话题占比、成员排名、组合、奖项与年度检�
   const {buildReport} = await report
   const source = fixture()
   source.start = "2026-01-01"; source.end = "2026-12-31"; source.groupName = "测试群"
-  source.avatars = {a:"data:image/png;base64,iVBORw0KGgo="}
+  source.roster = [{id:"a",avatar:"https://wx.qlogo.cn/mock/current"}]
   const r = await buildReport(source)
   assert.equal(r.kind,"annual")
   assert.equal(r.fileName,"测试群_2026年度群聊总结.pdf")
@@ -39,13 +39,15 @@ test("报告装配：话题占比、成员排名、组合、奖项与年度检�
   assert.equal(r.ranking[0].name,"甲")
   assert.equal(r.pairs.length,1)
   assert.equal(r.memberCards[0].title,"修仙队长")
-  assert.equal(r.memberCards[0].avatar,"data:image/png;base64,iVBORw0KGgo=")
-  assert.equal(r.memberCards[1].avatar,"")
+  assert.deepEqual(r.avatarSources,[["https://wx.qlogo.cn/mock/current"]])
+  assert.equal(r.memberCards[0].avatarIndex,0)
+  assert.equal(r.memberCards[1].avatarIndex,null)
   assert.equal(r.memberCards[1].initial,"&lt;")
   assert.equal(r.awards[0].title,"凌晨修仙奖")
   assert.equal(r.classics[0].who,"甲")
   assert.equal(r.annual.tang.winnerName,"&lt;乙&gt;")
-  assert.equal(r.annual.tang.winnerAvatar,"")
+  assert.equal(r.annual.tang.winnerAvatarIndex,null)
+  assert.equal(r.annual.tang.winnerInitial,"&lt;")
   // 组合区只包含真实出现过的成员（未匹配成员被过滤；名称已转义）。
   assert.ok(r.pairs.every(p=>[p.a,p.b].every(n=>["甲","&lt;乙&gt;"].includes(n))))
 })
@@ -68,7 +70,7 @@ test("HTML 版面：流式分页、矢量图、转义与年度唐达人优先区
   const source = fixture()
   source.start = "2026-01-01"; source.end = "2026-12-31"; source.groupName = '群名"X"'
   source.hasBackground = true
-  source.avatars = {a:"data:image/png;base64,iVBORw0KGgo="}
+  source.roster = [{id:"a",avatar:"https://wx.qlogo.cn/mock/current"}]
   const r = await buildReport(source)
   assert.equal(r.fileName,"群名X_2026年度群聊总结.pdf")
   const html = reportHtml(r)
@@ -92,8 +94,10 @@ test("HTML 版面：流式分页、矢量图、转义与年度唐达人优先区
   assert.ok(html.includes(".rp-tang-radar .tang-poly {fill:rgb(201 162 39 / .28)"))
   // 头像：有头像的成员卡带圆形 img，无头像回退首字占位；唐达人获奖人同规则。
   assert.ok(html.includes('class="rp-avatar"'))
-  assert.ok(html.includes('<img src="data:image/png;base64,iVBORw0KGgo=" alt="">'))
-  assert.ok(html.includes('data-initial="&amp;"'))
+  assert.ok(html.includes("<!--wv-report-avatar:0-->"))
+  assert.ok(!html.includes("https://wx.qlogo.cn/mock/current"))
+  assert.ok(html.includes("img-src data:"))
+  assert.ok(html.includes('data-initial="&lt;"'))
   assert.ok(html.includes("全体成员分析"))
   assert.ok(r.memberCards.length === 2)
   assert.equal(r.memberCards[0].title,"修仙队长")
@@ -175,4 +179,23 @@ test("年度头号大奖之后、年度众生相之前显示六维最高分，�
  assert.ok(html.indexOf('class="rp-dimension-awards')<html.indexOf('class="rp-narrative"'));
  delete source.ai.annual;
  assert.ok(!reportHtml(await buildReport(source)).includes('class="rp-dimension-awards'));
+});
+
+
+test("头像使用当前 roster 优先，其次候补和旧缓存，同一成员的冠军/成员卡复用，有效 emoji 首字",async()=>{
+  const {buildReport,reportHtml}=await report;
+  const source=fixture();
+  Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"测试群"});
+  source.members[0].avatar="http://wx.qlogo.cn/mock/old";
+  source.members[1].name="👩‍🔬测试昵称";
+  source.roster=[{id:"a",name:"旧名",avatar:"https://wx.qlogo.cn/mock/new",avatarCandidates:["https://wx.qlogo.cn/mock/candidate"]},
+    {id:"b",avatar:"https://wx.qlogo.cn/mock/winner"}];
+  const r=await buildReport(source),html=reportHtml(r);
+  assert.deepEqual(r.avatarSources,[["https://wx.qlogo.cn/mock/winner"],["https://wx.qlogo.cn/mock/new","https://wx.qlogo.cn/mock/candidate","http://wx.qlogo.cn/mock/old"]]);
+  assert.equal(r.annual.tang.winnerAvatarIndex,r.memberCards[1].avatarIndex);
+  assert.equal(r.annual.tang.winnerInitial,"👩‍🔬");
+  assert.equal(r.memberCards[1].initial,"👩‍🔬");
+  assert.equal((html.match(/<!--wv-report-avatar:0-->/g)||[]).length,2);
+  assert.ok(!html.includes("qlogo.cn"));
+  assert.equal(source.members[0].avatar,"http://wx.qlogo.cn/mock/old");
 });

@@ -156,17 +156,18 @@ p {orphans:2;widows:2;white-space:pre-wrap}
 .rp-person strong {display:block;color:var(--accent);break-after:avoid}
 .rp-member {--member-accent:var(--accent);border-left-color:var(--member-accent);background:#f7f7f4}
 .rp-member-head {display:flex;justify-content:space-between;gap:3mm;align-items:baseline;break-after:avoid}
-.rp-member-head strong {font-size:15pt;line-height:1.25;min-width:0;color:var(--member-accent)}
+.rp-member-head strong {flex:1;font-size:15pt;line-height:1.25;min-width:0;color:var(--member-accent)}
 .rp-member-head span {font-size:9pt;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;flex:0 0 auto}
 .rp-member em {display:block;font:700 13pt/1.35 "Noto Serif CJK SC","Songti SC","SimSun",serif;color:var(--ink);margin-top:1mm;break-after:avoid;white-space:pre-wrap}
 .rp-tags {display:flex;flex-wrap:wrap;gap:1.4mm;margin:2mm 0;break-inside:avoid}
 .rp-tags span {border:.25mm solid var(--line);color:var(--member-accent);padding:.25mm 1.5mm;font-size:9pt;max-width:100%;overflow-wrap:anywhere}
 .rp-member-line {margin-top:1.2mm}.rp-member-annual {border-top:.2mm solid var(--line);padding-top:1mm;color:var(--gold)}
-/* 头像：微信 CDN 直链由打印窗口原生加载；离线/失效时圆底首字兜底。
+/* 头像：桌面导出先嵌入已验证缩略图；离线/失效时仅保留首字占位。
    圆形裁剪用 border-radius（版面约束禁止 overflow 裁切）。 */
 .rp-member .rp-avatar {position:relative;width:11mm;height:11mm;border-radius:50%;flex:0 0 auto;align-self:center;
   background:var(--member-accent,var(--accent));display:grid;place-items:center}
 .rp-member .rp-avatar::before {content:attr(data-initial);color:#fff;font-size:12pt;font-weight:700}
+.rp-avatar:has(img)::before {visibility:hidden}
 .rp-avatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
 .rp-tang-head .rp-avatar {position:relative;width:18mm;height:18mm;border-radius:50%;flex:0 0 auto;align-self:center;
   background:var(--gold);display:grid;place-items:center;border:.6mm solid var(--paper);box-shadow:0 0 0 .3mm var(--gold)}

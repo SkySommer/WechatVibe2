@@ -27,6 +27,11 @@ with sync_playwright() as p:
       const raw=Array.from({length:6},(_,i)=>({id:String(i),senderId:i%2?'b':'a',
         replyToUser:i%2?'a':'b',historyCursor:String(i),time:time+i*1000,text:'合成素材'+i,type:'文本'}));
       const stats=prepare(raw,roster);
+      // Legacy shared stats contain stale/missing avatars; current roster has new URLs.
+      stats.members.find(m=>m.id==='a').avatar='http://wx.qlogo.cn/mock/old';
+      roster[0].avatar='https://wx.qlogo.cn/mock/current';
+      roster[0].avatarCandidates=['https://wx.qlogo.cn/mock/candidate'];
+      roster[1].avatar='https://wx.qlogo.cn/mock/current-b';
       stats.token='fixture';stats.end=+new Date(2026,11,31,23,59,59,999);
       const radar={抽象程度:88,原创能力:90,传染能力:76,单位消息唐度:95,正经反差:70,精神内核:82};
       const legacy={narrative:'旧年度正文',tang:{winner:'a',title:'旧称号',reason:'旧理由',radar,
@@ -56,6 +61,10 @@ with sync_playwright() as p:
     page.click(".wp-export")
     page.wait_for_function("exports.length===1")
     assert page.evaluate("calls.length===0 && exports[0].html.includes('暂无候选人完整六维评分')")
+    assert page.evaluate("""exports[0].avatarSources[0].join(',')==='https://wx.qlogo.cn/mock/current,https://wx.qlogo.cn/mock/candidate,http://wx.qlogo.cn/mock/old' &&
+      exports[0].avatarSources[1][0]==='https://wx.qlogo.cn/mock/current-b' &&
+      !exports[0].html.includes('qlogo.cn') &&
+      (exports[0].html.match(/<!--wv-report-avatar:0-->/g)||[]).length===2""")
     page.locator(".wp-ai:enabled").wait_for()
     page.once("dialog", lambda d: d.dismiss())
     page.click(".wp-ai")

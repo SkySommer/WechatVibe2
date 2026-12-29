@@ -32,3 +32,11 @@
 - 现有终评请求追加 `candidateScores`，不增加正常终评的请求次数，不改变原冠军选取规则。仅当所有候选人六维齐全、编号合法不重复、冠军雷达一致时保存成绩；不完整时留空提示。
 - 兼容旧版年度缓存：已有可核实的候选事件和冠军时，点击「本页 AI 分析」，确认授权后只补评一次终评（沿用原冠军雷达和月度候选事件）；不重新汇总月报、年度众生相或其它奖项。补评失败不覆盖旧缓存。无可用事件时可重新分析。导出始终零模型请求。
 - `node --test tests/plus-*.test.cjs`：51/51；`CHROMIUM_PATH=/path/to/chromium python tests/plus-six-dimension-ui.py`：真实浏览器对话框、旧缓存、拒绝授权、补评一次、原冠军保留、别名和重复导出零调用均通过（合成数据）。实际 Chromium 打印普通、年度、重负载、缺失、空数据五种场景，检查普通年度首页六卡完整、重负载时标题与六卡保持同页。未运行实际 Windows Electron 客户端或真实模型。
+
+### Follow-up: 头像加载与离线导出
+
+- 头像采用当前成员表（按稳定 ID，主头像及备用链接）→ 旧统计头像 URL 的顺序，既有分析和成员显示别名不变。冠军及成员卡共享同一头像槽位；昵称首字取完整 Unicode 字素再转义，支持 Emoji 与特殊字符。
+- PDF 保存对话框确认之后，桌面主进程优先使用本机 Chromium HTTP 缓存（`force-cache`）及本次应用会话的 500 条缩略图 LRU；缺失时只访问允许的微信图片 CDN，HTTPS、无凭据、重定向逐跳检查，响应大小 ≤512 KiB、单 URL 1.8 秒、整体 5 秒、最多 8 并发。解码成功后裁剪并缩放至 112×112 JPEG；不完整、失效、超限即保留首字。
+- 打印 HTML 只接收经过验证的内嵌 JPEG，失败槽位不创建 img；CSP 限制为 data: 图片，独立打印窗口拦截网络。导出不会要求重新读取聊天或调用模型；取消保存前不进行头像请求。现有头像 11mm/18mm 尺寸保留，成员名与头像紧邻。新模块纳入便携包和 ASAR 文件清单。
+- 验证：`node --test tests/plus-*.test.cjs` 56/56；合成旧缓存 Playwright 导出入口（当前 roster 主/备头像、旧 URL、别名、六维及零额外模型请求）通过；5 组模拟 HTML 用真正 JPEG 及模拟 404 进行 Chromium 实际打印，打印阶段拦截记录为 0，所有嵌入图片均解码成功、失败槽位没有 img。Windows 发布包合成 ASAR 测试 16/16、便携包测试 10/10，桌面壳退出/更新/就绪三项回归通过，`client_stage_gaps` 为空。尚未在 Windows 实际 Electron 壳及真实 CDN 上验证。
+- 可复现合成打印数据：`AVATAR_FIXTURE_JPEG=/path/to/synthetic.jpg node tests/fixtures/plus-report-visual.mjs . /tmp/report-fixture`；不接触真实聊天记录或头像。

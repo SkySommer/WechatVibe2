@@ -3542,9 +3542,9 @@ function renderMembers(profile) {
         return api("/api/group-plus/cache",{method:"POST",
           body:JSON.stringify({...body,account,user,sourceId:source.sourceId})},signal);
       },
-      roster: portraitState.groupMembers.map(({id,name,avatar}) => {
+      roster: portraitState.groupMembers.map(({id,name,avatar,avatarCandidates}) => {
         const cached = cachedProfileFor(account,user,id,sourceId);
-        return {id,name,avatar,profile:cached && {traits:cached.traits,summary:cached.summary,
+        return {id,name,avatar,avatarCandidates,profile:cached && {traits:cached.traits,summary:cached.summary,
           keywords:cached.keywords,mood:cached.mood}};
       }),
       async page(before,signal) {

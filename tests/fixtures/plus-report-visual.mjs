@@ -3,9 +3,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {createRequire} from 'node:module';
 if (!process.argv[2] || !process.argv[3]) throw Error('Usage: plus-report-visual.mjs <checkout> <output-directory>');
 const {buildReport,reportHtml}=await import(pathToFileURL(path.resolve(process.argv[2],'chatui/plus/report.js')));
 const folder=process.argv[3];
+const avatarJpeg=process.env.AVATAR_FIXTURE_JPEG ? await fs.readFile(process.env.AVATAR_FIXTURE_JPEG) : null;
+const avatarModule=avatarJpeg ? createRequire(import.meta.url)(path.resolve(process.argv[2],'scripts/report-avatars.cjs')) : null;
 await fs.mkdir(folder,{recursive:true});
 const repeat=(str,n)=>Array(n).fill(str).join('');
 function fixture({name='虚构测试群',annual=false,n=10,heavy=false,missing=false,empty=false,background=false}={}) {
@@ -23,7 +26,13 @@ function fixture({name='虚构测试群',annual=false,n=10,heavy=false,missing=f
      {user:names[0],radar:{抽象程度:97,原创能力:72,传染能力:79,单位消息唐度:70,正经反差:92,精神内核:90}},
      {user:names[1],radar:{抽象程度:97,原创能力:67,传染能力:98,单位消息唐度:80,正经反差:80,精神内核:95}}];
  }
- return {messages,members,network:{nodes,pairs},ai,start:annual?'2026-01-01':'2026-03-01',end:annual?'2026-12-31':'2026-03-31',groupName:name,style:'合成测试',hasBackground:background,progress(){}};
+ const roster=avatarJpeg?members.map((m,i)=>({id:m.id,name:m.name,avatar:i%4===0||i%4===3?'https://wx.qlogo.cn/mock/valid':i%4===1?'https://wx.qlogo.cn/mock/missing':''})):undefined;
+ if(avatarJpeg && members[2]) members[2].name='👩‍🔬模拟头像空缺';
+ if(avatarJpeg && annual&&!missing&&heavy) {members[3].name='<超长合成测试获奖成员名字ABCDEFGHIJKLMN0123456789>';roster[3].avatar='https://wx.qlogo.cn/mock/missing';}
+ return {roster,messages,members,network:{nodes,pairs},ai,start:annual?'2026-01-01':'2026-03-01',end:annual?'2026-12-31':'2026-03-31',groupName:name,style:'合成测试',hasBackground:background,progress(){}};
 }
 const scenarios=[['range', {n:10}],['annual',{name:'唐人街',annual:true,n:10,background:true}],['heavy',{name:'唐人街',annual:true,n:24,background:true,heavy:true}],['missing',{name:'普通群・超超超长名称ABCDEFGHIJKLMN0123456789用来测试标题换行',annual:true,n:10,missing:true}],['empty',{name:'普通群',n:1,empty:true}]];
-for(const [id,opts] of scenarios){const r=await buildReport(fixture(opts));await fs.writeFile(`${folder}/${id}.html`,reportHtml(r));await fs.writeFile(`${folder}/${id}.json`,JSON.stringify(r));console.log(id,r.memberCards.length,r.statAwards.length,r.awards.length,r.annualAwards.length)}
+for(const [id,opts] of scenarios){const r=await buildReport(fixture(opts));let html=reportHtml(r);if(avatarModule){const data=await avatarModule.resolveAvatars(r.avatarSources,{
+  fetchImpl:async url=>url.endsWith('/valid')?new Response(avatarJpeg,{headers:{'content-type':'image/jpeg'}}):new Response(null,{status:404}),
+  decode:bytes=>'data:image/jpeg;base64,'+bytes.toString('base64')});html=avatarModule.embedAvatars(html,data);}
+  await fs.writeFile(`${folder}/${id}.html`,html);await fs.writeFile(`${folder}/${id}.json`,JSON.stringify(r));console.log(id,r.memberCards.length,r.statAwards.length,r.awards.length,r.annualAwards.length)}

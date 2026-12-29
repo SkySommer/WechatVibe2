@@ -613,11 +613,11 @@ export function openPlus(host) {
       const payload = await buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
         ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
         hasBackground:!!background,backgroundTitle:String(background?.content||"").trimStart().split(/\r?\n/,1)[0],
-        avatars:Object.fromEntries(ctx.members.filter(m=>m.avatar).map(m=>[m.id,m.avatar])),
+        roster:host.roster,
         progress:ctx.progress});
       if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
       const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
-        fileName:payload.fileName});
+        fileName:payload.fileName,avatarSources:payload.avatarSources});
       progress(result?.saved ? "PDF 已导出（"+(result.pages||"?")+" 页）："+result.path : "已取消导出。");
     });
   };
