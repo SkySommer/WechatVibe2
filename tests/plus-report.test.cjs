@@ -199,3 +199,45 @@ test("头像使用当前 roster 优先，其次候补和旧缓存，同一成员
   assert.ok(!html.includes("qlogo.cn"));
   assert.equal(source.members[0].avatar,"http://wx.qlogo.cn/mock/old");
 });
+
+test("报告按各批真实成员编号还原最新昵称，旧缓存无映射的引用不猜测",async()=>{
+ const {buildReport,reportHtml}=await report;
+ const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"测试群",reportNames:{a:{reportName:"拿宝"},b:{reportName:"<细粗>"}}});
+ source.ai.topics.events=[{title:"成员1发起",titleRefs:{"成员1":"b"},summary:"成员1回应 成员1回应",summaryParts:[{text:"成员1回应",refs:{"成员1":"a"}},{text:"成员1回应",refs:{"成员1":"b"}}]}];
+ source.ai.annual.narrative="成员1与成员10、成员３；活跃成员10人";
+ source.ai.annual.yearRefs={"成员1":"a","成员10":"b"};
+ source.ai.annual.months={"2026-03":"成员1的活动"};
+ source.ai.annual.monthRefs={"2026-03":{"成员1":"b"}};
+ source.ai.annual.perMember=[{user:"a",line:"成员10的搭档"}];
+ source.ai.annual.awards={memberRefs:{"成员1":"b"},awards:[{title:"成员1奖",winners:["b"],citation:"成员1表现突出"}]};
+ source.ai.fun.awards={memberRefs:{"成员1":"a"},awards:[{title:"成员1奖",winners:["a"],citation:"成员1获奖"}]};
+ source.ai.annual.tang={...source.ai.annual.tang,title:"成员1的称号",reason:"成员1表现突出",memberRefs:{"成员1":"b"}};
+ const raw=structuredClone(source.ai);
+ const r=await buildReport(source),html=reportHtml(r);
+ assert.equal(r.annual.narrative,"拿宝与&lt;细粗&gt;、某位成员；活跃成员10人");
+ assert.equal(r.annual.months[0].summary,"&lt;细粗&gt;的活动");
+ assert.equal(r.annual.perMember[0].line,"&lt;细粗&gt;的搭档");
+ assert.equal(r.annual.tang.title,"&lt;细粗&gt;的称号");
+ assert.equal(r.annual.tang.reason,"<细粗>表现突出");
+ assert.equal(r.annualAwards[0].citation,"&lt;细粗&gt;表现突出");
+ assert.equal(r.awards[0].citation,"拿宝获奖");
+ assert.deepEqual(r.events,[{title:"&lt;细粗&gt;发起",summary:"拿宝回应 &lt;细粗&gt;回应"}]);
+ assert.ok(html.includes("旧版分析中部分匿名编号"));
+ assert.ok(!html.includes("成员1与")&&!html.includes("成员10的搭档"));
+ assert.deepEqual(source.ai,raw);
+ // Rename without rebuilding the model result or touching the cache.
+ source.reportNames.a.reportName="新昵称";
+ assert.match((await buildReport(source)).annual.narrative,/^新昵称/);
+});
+
+test("旧缓存只还原可证明的编号，保留消息原文中的成员字样",async()=>{
+ const {buildReport,reportHtml}=await report;
+ const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"测试群",cacheComplete:{annual:true,fun:true}});
+ source.ai.annual.months={"2026-03":"成员1讨论了问题"};
+ source.ai.annual.narrative="成员999无法核实";
+ const r=await buildReport(source);
+ assert.notEqual(r.annual.months[0].summary,"成员1讨论了问题");
+ assert.equal(r.annual.narrative,"某位成员无法核实");
+ source.messages[4].text="原话：成员123";
+ assert.match(reportHtml(await buildReport(source)),/原话：成员123/);
+});

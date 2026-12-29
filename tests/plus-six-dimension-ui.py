@@ -34,7 +34,7 @@ with sync_playwright() as p:
       roster[1].avatar='https://wx.qlogo.cn/mock/current-b';
       stats.token='fixture';stats.end=+new Date(2026,11,31,23,59,59,999);
       const radar={抽象程度:88,原创能力:90,传染能力:76,单位消息唐度:95,正经反差:70,精神内核:82};
-      const legacy={narrative:'旧年度正文',tang:{winner:'a',title:'旧称号',reason:'旧理由',radar,
+      const legacy={narrative:'成员1与成员2完成旧年度正文',yearRefs:{'成员1':'a','成员2':'b'},tang:{winner:'a',title:'旧称号',reason:'旧理由',radar,
         scenes:[],nominees:[],citation:'旧颁奖词',months:{'2026-01':[{title:'合成事件',origin:'a',
           supporters:['b'],target:null,ids:['0','1','2'],quote:'0'}]}}};
       window.saved={stats,lastBounds:[+new Date(2026,0,1),stats.end],
@@ -42,7 +42,7 @@ with sync_playwright() as p:
       window.original=structuredClone(legacy);window.calls=[];window.exports=[];
       window.desktopHost={exportPlusPdf:async payload=>{exports.push(payload);return {saved:true,pages:1,path:'fixture.pdf'};}};
       openPlus({name:'唐人街',roster,aliases:{b:{reportName:'报告乙'}},valid:()=>true,
-        model:'合成测试模型',cache:async args=>{
+        model:'合成测试模型',saveAliases:async entries=>Object.fromEntries(entries.map(({id,...fields})=>[id,fields])),cache:async args=>{
           if(args.action==='open')return structuredClone(saved);
           if(args.action==='save'&&args.feature==='annual'){saved.ai.annual=args.value;return {};}
           throw Error('不应读取或改写其他缓存：'+args.action);
@@ -62,7 +62,7 @@ with sync_playwright() as p:
     page.wait_for_function("exports.length===1")
     assert page.evaluate("calls.length===0 && exports[0].html.includes('暂无候选人完整六维评分')")
     assert page.evaluate("""exports[0].avatarSources[0].join(',')==='https://wx.qlogo.cn/mock/current,https://wx.qlogo.cn/mock/candidate,http://wx.qlogo.cn/mock/old' &&
-      exports[0].avatarSources[1][0]==='https://wx.qlogo.cn/mock/current-b' &&
+      exports[0].avatarSources[1][0]==='https://wx.qlogo.cn/mock/current-b' && exports[0].html.includes('模拟甲与报告乙完成旧年度正文') && !exports[0].html.includes('成员1与成员2完成旧年度正文') &&
       !exports[0].html.includes('qlogo.cn') &&
       (exports[0].html.match(/<!--wv-report-avatar:0-->/g)||[]).length===2""")
     page.locator(".wp-ai:enabled").wait_for()
@@ -85,6 +85,14 @@ with sync_playwright() as p:
     page.locator(".wp-ai:enabled").wait_for()
     page.click(".wp-ai")
     assert page.evaluate("calls.length===1")
+    page.click(".wp-alias")
+    alias_fields=page.locator('.wp-alias-row[data-id="a"] input')
+    alias_fields.nth(2).fill("新报告甲")
+    page.click(".wp-alias-save")
+    page.get_by_text("昵称映射已保存",exact=False).wait_for()
+    page.locator(".wp-export").click()
+    page.wait_for_function("exports.length===3")
+    assert page.evaluate("calls.length===1 && exports[2].html.includes('新报告甲与模拟乙完成旧年度正文')")
     browser.close()
 server.shutdown()
 print("legacy refresh / cancellation / existing champion / alias / repeated zero-call PDF export: PASS")

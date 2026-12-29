@@ -6,13 +6,14 @@ import * as fun from "./fun.js";
 import * as annual from "./annual.js";
 import * as summaries from "./summaries.js";
 import {buildReport, reportHtml} from "./report.js";
+import {preservedCacheVersions} from "./report-member-refs.js";
 import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
 const tabs = {network,roles,topics,fun,annual};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
-  [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
+  [name, preservedCacheVersions[name] || (mod.revision || "") + "/" + mod.analyze.toString()]));
 versions.member_summaries = summaries.revision + "/" + summaries.analyze.toString();
 const labels = ["关系网络","群内角色","话题热点","趣味分析","年度总结"];
 // High-volume batches may run on the configured light model; its checkpoints and
@@ -152,7 +153,7 @@ export function openPlus(host) {
           (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
     }
     const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile,
-      name:aliasMap[m.id]?.reportName || m.name}));
+      baseName:m.name,name:aliasMap[m.id]?.reportName || m.name}));
     ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],
       yearLabel:start.value.slice(0,4)+"年度",
       setRange(startDate,endDate) { start.value = startDate; end.value = endDate; load(false); },
@@ -500,7 +501,7 @@ export function openPlus(host) {
       try {
         aliasMap = await host.saveAliases(entries);
         aliasDraft.clear();
-        if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.name;
+        if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.baseName || m.name;
         render();
         progress("昵称映射已保存 · 报告显示名即时生效，@匹配（含历史别名）用于后续分析（不触发重新分析）");
       } catch (error) {
@@ -613,7 +614,9 @@ export function openPlus(host) {
       const payload = await buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
         ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
         hasBackground:!!background,backgroundTitle:String(background?.content||"").trimStart().split(/\r?\n/,1)[0],
-        roster:host.roster,
+        roster:host.roster,reportNames:aliasMap,
+        cacheComplete:{annual:!!records.annual && !records.annual.partial && records.annual.size===ctx.messages.length,
+          fun:!!records[style.value] && !records[style.value].partial && records[style.value].size===ctx.messages.length},
         progress:ctx.progress});
       if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
       const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),

@@ -3,6 +3,7 @@
 // winners, titles and evidence are all validated locally before rendering.
 import {analysisTextOf} from "./mentions.js";
 import {clean, el, quote} from "./roles.js";
+import {captureRefs,rebindMemberRefs} from "./report-member-refs.js";
 
 const RULES = `要求：奖项必须来自真实数据中的突出行为或具体事件，追求只有本群成员能理解的独特性和意外感，避免「话痨」「复读机」这类通用模板；同一成员可获多个不同奖项，证据不足的成员不强行造奖，奖项之间不得雷同。`;
 
@@ -87,6 +88,13 @@ export function parseAwards(result, {reverse, pool, annual}) {
   return list;
 }
 
+export function awardRefsFor(messages,network) {
+  const aliases=new Map();
+  const alias=id=>{if(!aliases.has(id))aliases.set(id,"成员"+(aliases.size+1));return aliases.get(id);};
+  samplePool(messages,alias);memberRows(messages,alias);pairRows(network,alias);
+  return captureRefs(new Map([...aliases].map(([id,name])=>[name,id])));
+}
+
 export async function analyzeAwards(ctx) {
   const annual = !!ctx.annual;
   const aliases = new Map();
@@ -96,15 +104,17 @@ export async function analyzeAwards(ctx) {
   const data = {
     统计:memberRows(ctx.messages, alias),
     互动组合:pairRows(ctx.network, alias),
-    ...(annual ? {各月小结:ctx.months} : {话题事件:(ctx.ai?.topics?.events || []).slice(0,8)
-      .map(e=>({标题:e.title,摘要:e.summary}))}),
+    ...(annual ? {各月小结:Object.fromEntries(Object.entries(ctx.months || {}).map(([key,value])=>
+      [key,rebindMemberRefs(value,ctx.monthRefs?.[key],alias)]))} : {话题事件:(ctx.ai?.topics?.events || []).slice(0,8)
+      .map(e=>({标题:rebindMemberRefs(e.title,e.titleRefs,alias),
+        摘要:e.summaryParts ? e.summaryParts.map(p=>rebindMemberRefs(p.text,p.refs,alias)).join(" ") : rebindMemberRefs(e.summary,e.summaryRefs,alias)}))}),
     样本:pool.map(x=>x.row)};
   const result = await ctx.ask(annual ? "annual-awards-v1" : "awards-v1",
     annual ? ANNUAL_INSTRUCTION : RANGE_INSTRUCTION, data);
   const reverse = new Map([...aliases].map(([id,name])=>[name,id]));
   const awards = parseAwards(result,{reverse,pool,annual});
   if (!awards.length) return {awards:[],note:"本次素材未产生有充分依据的动态奖项。"};
-  return {awards};
+  return {awards,memberRefs:captureRefs(reverse)};
 }
 
 export function renderAwards(parent,ctx,value) {

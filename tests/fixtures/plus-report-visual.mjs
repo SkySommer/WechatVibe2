@@ -29,7 +29,19 @@ function fixture({name='虚构测试群',annual=false,n=10,heavy=false,missing=f
  const roster=avatarJpeg?members.map((m,i)=>({id:m.id,name:m.name,avatar:i%4===0||i%4===3?'https://wx.qlogo.cn/mock/valid':i%4===1?'https://wx.qlogo.cn/mock/missing':''})):undefined;
  if(avatarJpeg && members[2]) members[2].name='👩‍🔬模拟头像空缺';
  if(avatarJpeg && annual&&!missing&&heavy) {members[3].name='<超长合成测试获奖成员名字ABCDEFGHIJKLMN0123456789>';roster[3].avatar='https://wx.qlogo.cn/mock/missing';}
- return {roster,messages,members,network:{nodes,pairs},ai,start:annual?'2026-01-01':'2026-03-01',end:annual?'2026-12-31':'2026-03-31',groupName:name,style:'合成测试',hasBackground:background,progress(){}};
+ let reportNames;
+ if(process.env.REPORT_NAMES_FIXTURE==="1"&&annual&&!missing){
+   reportNames=Object.fromEntries(members.map((m,i)=>[m.id,{reportName:`映射昵称${String(i+1).padStart(2,'0')}`}]));
+   ai.annual.narrative="成员1和成员2参与了虚构活动。"+ai.annual.narrative;
+   ai.annual.yearRefs={"成员1":names[0],"成员2":names[1]};
+   ai.annual.months["2026-01"]="成员1发起虚构讨论。"+ai.annual.months["2026-01"];
+   ai.annual.monthRefs={"2026-01":{"成员1":names[2]}};
+   ai.annual.awards.memberRefs={"成员1":names[4]};
+   ai.annual.awards.awards[0].citation="成员1获得模拟奖项。"+ai.annual.awards.awards[0].citation;
+   ai.annual.tang.memberRefs={"成员1":names[3]};
+   ai.annual.tang.reason="成员1获得年度荣誉。"+ai.annual.tang.reason;
+ }
+ return {reportNames,roster,messages,members,network:{nodes,pairs},ai,start:annual?'2026-01-01':'2026-03-01',end:annual?'2026-12-31':'2026-03-31',groupName:name,style:'合成测试',hasBackground:background,progress(){}};
 }
 const scenarios=[['range', {n:10}],['annual',{name:'唐人街',annual:true,n:10,background:true}],['heavy',{name:'唐人街',annual:true,n:24,background:true,heavy:true}],['missing',{name:'普通群・超超超长名称ABCDEFGHIJKLMN0123456789用来测试标题换行',annual:true,n:10,missing:true}],['empty',{name:'普通群',n:1,empty:true}]];
 for(const [id,opts] of scenarios){const r=await buildReport(fixture(opts));let html=reportHtml(r);if(avatarModule){const data=await avatarModule.resolveAvatars(r.avatarSources,{

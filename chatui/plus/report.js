@@ -1,11 +1,13 @@
 // A4 landscape PDF composition. Everything is assembled locally from the
 // already-loaded analysis state — no model calls, no network. The layout flows
 // across as many pages as the content needs (no single-page constraint).
-import {overviewOf} from "./annual.js";
-import {radarSvg, dimensionLeaders, canRefreshScores} from "./tang.js";
+import {overviewOf,legacyAnnualMemberRefs} from "./annual.js";
+import {radarSvg, dimensionLeaders, canRefreshScores, legacyTangMemberRefs} from "./tang.js";
 import {analysisTextOf} from "./mentions.js";
 import {clean, stats as rolesStats} from "./roles.js";
 import {awards as fixedAwards} from "./fun.js";
+import {awardRefsFor} from "./awards.js";
+import {hasMemberRefs,renderMemberRefs} from "./report-member-refs.js";
 import {reportTheme, displayCaption, instituteMark, scene, medal, reportCss} from "./report-design.js";
 
 const COLORS = ["#354ab5","#e15b35","#688b4b","#d7ae37","#8c5da3","#24928e","#b75e72","#7e7565"];
@@ -23,10 +25,32 @@ const avatarMarker = index => Number.isInteger(index) && index>=0 ? `<!--wv-repo
 
 
 export async function buildReport(source) {
-  const {messages,members,network,ai} = source;
+  const {messages,network,ai} = source;
+  const members=source.reportNames ? source.members.map(m=>({...m,name:source.reportNames[m.id]?.reportName || m.baseName || m.name})) : source.members;
   const annual = !!ai?.annual;
   const who = id => members.find(m=>m.id===id)?.name || "未知成员";
   const nameOf = id => escape(who(id));
+  const displayNames=new Map([...(source.roster||[]).map(m=>[m.id,source.reportNames?.[m.id]?.reportName || m.name]),...members.map(m=>[m.id,m.name])]);
+  let unresolvedRefs=0;
+  const prose=(text,refs)=>renderMemberRefs(text,refs,id=>displayNames.get(id),()=>unresolvedRefs++);
+  const safeProse=(text,refs)=>escape(prose(text,refs));
+  // Original award aliases can be recovered exactly for a complete, unchanged
+  // legacy range when cross-feature context contains no other alias namespace.
+  // Never guess a legacy annual/month/tang mapping: resumed passes can number
+  // the very same member differently.
+  let legacyAwardRefs;
+  const refsForAwards=(value,kind)=>{
+    if(value?.memberRefs)return value.memberRefs;
+    if(!source.cacheComplete?.[kind] || !(value?.awards||[]).some(a=>[a.title,a.reason,a.citation].some(hasMemberRefs)))return undefined;
+    const foreign=kind==="annual"?Object.values(ai?.annual?.months||{}):(ai?.topics?.events||[]).flatMap(e=>[e.title,e.summary]);
+    if(foreign.some(hasMemberRefs))return undefined;
+    return legacyAwardRefs ||= awardRefsFor(messages,network);
+  };
+  const legacyAnnual=source.cacheComplete?.annual && ai?.annual && (!ai.annual.yearRefs || Object.keys(ai.annual.months||{}).some(k=>!ai.annual.monthRefs?.[k])) ?
+    legacyAnnualMemberRefs(messages,ai.annual) : {};
+  const yearRefs=ai?.annual?.yearRefs || legacyAnnual.yearRefs;
+  const monthRefs={...legacyAnnual.monthRefs,...ai?.annual?.monthRefs};
+  const funRefs=refsForAwards(ai?.fun?.awards,"fun"),annualAwardRefs=refsForAwards(ai?.annual?.awards,"annual");
   // Match current roster by stable member id, not alias or cached display name.
   // URLs are kept separately from HTML; the desktop host embeds only verified
   // local thumbnails after the save dialog. Empty/missing slots stay initials.
@@ -49,7 +73,7 @@ export async function buildReport(source) {
   const topicCounts = new Map();
   for (const m of messages) {
     const label = labels[m.id];
-    if (label) topicCounts.set(label,(topicCounts.get(label)||0)+1);
+    if (label) {const name=prose(label,ai?.topics?.labelRefs?.[m.id]);topicCounts.set(name,(topicCounts.get(name)||0)+1);}
   }
   const labeled = [...topicCounts.values()].reduce((s,n)=>s+n,0);
   const topics = [...topicCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([name,n])=>
@@ -68,14 +92,14 @@ export async function buildReport(source) {
     return line ? [{label:escape(c.label),...line}] : [];
   });
   const awards = (ai?.fun?.awards?.awards || []).map(a=>({
-    title:escape(a.title), winners:a.winners.map(nameOf).join("、"),
-    citation:escape(a.citation)}));
+    title:safeProse(a.title,funRefs), winners:a.winners.map(nameOf).join("、"),
+    citation:safeProse(a.citation,funRefs)}));
   const annualAwards = (ai?.annual?.awards?.awards || []).map(a=>({
-    title:escape(a.title), winners:a.winners.map(nameOf).join("、"),
-    citation:escape(a.citation)}));
+    title:safeProse(a.title,annualAwardRefs), winners:a.winners.map(nameOf).join("、"),
+    citation:safeProse(a.citation,annualAwardRefs)}));
   // 趣味分析固定奖项（本地统计评定）全量入版，AI 颁奖词按生成顺序对齐。
   const people = await rolesStats({messages,members,network,ai,progress:source.progress});
-  const speeches = (ai?.fun?.speeches || []).map(s=>escape(clean(s,120)));
+  const speeches = (ai?.fun?.speeches || []).map(s=>safeProse(clean(s,120)));
   const statAwards = fixedAwards(people, {network,members,messages}).map((a,i)=>({
     title:escape(a.title), winners:a.winners.map(m=>escape(m.name)).join("、"),
     basis:escape(a.basis),
@@ -83,8 +107,10 @@ export async function buildReport(source) {
     speech:speeches[i] || "",
   }));
   const stats = overviewOf(messages);
+  const tangRefs=ai?.annual?.tang?.memberRefs || (source.cacheComplete?.annual ? legacyTangMemberRefs(messages,ai?.annual?.tang) : undefined);
   const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable && !ai.annual.tang.error && ai.annual.tang.winner ?
-    {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner),
+    {...ai.annual.tang,title:safeProse(ai.annual.tang.title,tangRefs),
+      reason:prose(ai.annual.tang.reason,tangRefs), winnerName: nameOf(ai.annual.tang.winner),
       winnerAvatarIndex: avatarIndex(ai.annual.tang.winner), winnerInitial: initialOf(who(ai.annual.tang.winner)),
       leaders: dimensionLeaders(ai.annual.tang).map(row=>({...row,winners:row.winners.map(nameOf)})),
       canRefreshScores: canRefreshScores(ai.annual.tang)} : null;
@@ -113,17 +139,17 @@ export async function buildReport(source) {
       name:nameOf(id), n,
       avatarIndex:avatarIndex(id), initial:initialOf(name),
       days:daysById.get(id)?.size || 0,
-      title:escape(card?.title || ""), position:escape(card?.position || ""),
-      tags:(card?.tags || []).slice(0,3).map(escape),
-      review:escape(card?.review || ""),
-      line:escape(lineById.get(id) || ""),
-      comment:escape(commentById.get(id) || ""),
+      title:safeProse(card?.title || ""), position:safeProse(card?.position || ""),
+      tags:(card?.tags || []).slice(0,3).map(s=>safeProse(s)),
+      review:safeProse(card?.review || ""),
+      line:safeProse(lineById.get(id) || "",yearRefs),
+      comment:safeProse(commentById.get(id) || ""),
     }];
   });
   return {
     avatarSources, theme: reportTheme(source), kind: annual ? "annual" : "range", groupName: escape(source.groupName || "群聊"),
     range, stats, topics, events:(ai?.topics?.events || []).slice(0,4)
-      .map(e=>({title:escape(e.title),summary:escape(e.summary)})),
+      .map(e=>({title:safeProse(e.title,e.titleRefs),summary:e.summaryParts?.length ? e.summaryParts.map(p=>safeProse(p.text,p.refs)).join(" ") : safeProse(e.summary,e.summaryRefs)})),
     ranking:[...counts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8)
       .map(([id,n])=>({name:nameOf(id),n})),
     pairs, classics, awards, annualAwards, statAwards,
@@ -132,17 +158,18 @@ export async function buildReport(source) {
     funAwardsNote: escape(ai?.fun?.awards?.note || ""),
     funAwardsError: escape(ai?.fun?.awards?.error || ""),
     memberCards,
-    funArticle: escape(ai?.fun?.article || ""), style: escape(source.style || ""),
+    funArticle: safeProse(ai?.fun?.article || ""), style: escape(source.style || ""),
     annual: annual ? {
-      narrative: escape(ai.annual.narrative || ""),
+      narrative: safeProse(ai.annual.narrative || "",yearRefs),
       months: Object.entries(ai.annual.months || {}).sort()
-        .map(([k,s])=>({key:escape(k),summary:escape(s)})),
+        .map(([k,s])=>({key:escape(k),summary:safeProse(s,monthRefs[k])})),
       perMember: (ai.annual.perMember || []).map(r=>({
-        name:nameOf(r.user),line:escape(r.line)})),
-      ending: escape(ai.annual.ending || ""),
+        name:nameOf(r.user),line:safeProse(r.line,yearRefs)})),
+      ending: safeProse(ai.annual.ending || "",yearRefs),
       motto: reportTheme(source) === "tang",
       tang,
     } : null,
+    unresolvedMemberRefs: unresolvedRefs,
     fileName: fileName.replace(/[\\/:*?"<>|\r\n]/g,""),
   };
 }
@@ -272,6 +299,7 @@ export function reportHtml(r) {
     <footer class="rp-footer">${themed?scene("move"):""}<div class="rp-footer-copy">
       <span>所选统计范围：${escape(r.range)} · ${compact(r.stats.消息总量)} 条消息 · ${r.stats.活跃成员} 位成员${r.stats.消息总量 ? "" : " · 该时段暂无记录"}</span>
       <span>生成时间 ${new Date().toLocaleString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})} · 本报告由本地统计与已缓存分析结果排版，无新增模型调用</span>
+      ${r.unresolvedMemberRefs ? `<span>旧版分析中部分匿名编号缺少可核实的成员对应关系，已使用「某位成员」保留原意；重新分析可恢复具体昵称。</span>` : ""}
       ${r.annual?.motto ? `<span class="rp-motto">生活既已如此，何不当个唐人？</span>` : ""}
     </div></footer>`;
   const year = /^(\d{4})-.* 至 \1-/.exec(r.range)?.[1] || "";

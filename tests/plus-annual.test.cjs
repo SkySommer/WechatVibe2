@@ -92,3 +92,24 @@ test("月度小结或年度综合格式错误时明确报错",async()=>{
   ctx.ask = async()=>({})
   await assert.rejects(analyze(ctx),/格式错误/)
 })
+
+test("断点续传根据每月独立映射重绑模型编号，月度与年度保存真实引用",async()=>{
+ const {analyze}=await annual;
+ const ctx=fixture();
+ ctx.prior={months:{"2026-01":"成员1开启话题"},monthRefs:{"2026-01":{"成员1":"a"}}};
+ const calls=[];
+ ctx.ask=async(key,instruction,data)=>{
+  calls.push({key,data});
+  if(key==="annual-month-v1")return {summary:"成员1总结三月"};
+  if(key==="annual-summary-v1")return {narrative:"成员1和成员2完成年度总结",perMember:[{member:"成员1",line:"成员2的搭档"}]};
+  return {};
+ };
+ const result=await analyze(ctx);
+ assert.equal(result.monthRefs["2026-01"]["成员1"],"a");
+ assert.equal(result.monthRefs["2026-03"]["成员1"],"b");
+ assert.equal(result.yearRefs["成员1"],"b");
+ const year=calls.find(x=>x.key==="annual-summary-v1").data;
+ assert.equal(year.各月小结[0].小结,"成员2开启话题");
+ assert.equal(year.各月小结[1].小结,"成员1总结三月");
+ assert.ok(!JSON.stringify(year).includes('"a"')&&!JSON.stringify(year).includes('"b"'));
+});

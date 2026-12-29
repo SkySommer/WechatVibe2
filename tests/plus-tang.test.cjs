@@ -56,6 +56,7 @@ test("分层评选：逐月事件提取→本地汇总→终评，月度批次�
   assert.ok(final.候选人.length===2 && JSON.stringify(final).includes("下载器当播放器"))
   // 获奖者映射回真实成员；scenes 指向真实消息。
   assert.equal(value.winner,"b")
+  assert.equal(value.memberRefs["成员1"],"b")
   const {dimensionLeaders} = await tang;
   const leaders = dimensionLeaders(value);
   assert.equal(leaders.length,6);
