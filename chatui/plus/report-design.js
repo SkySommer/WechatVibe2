@@ -116,6 +116,22 @@ p {orphans:2;widows:2;white-space:pre-wrap}
 .rp-tang-radar .tang-dot {fill:#9c701c}
 .rp-tang-radar .tang-dim {font-size:11px;fill:var(--ink)}
 .rp-tang-miss {color:var(--muted)}
+.rp-dimension-awards {margin:2mm 0 3mm;break-inside:auto}
+.rp-dimension-keep {break-inside:avoid}
+.rp-dimension-awards h4 {margin:1mm 0 .6mm;color:var(--gold)}
+.rp-dimension-note {font-size:8.5pt;color:var(--muted);margin-bottom:1mm;break-after:avoid}
+.rp-dimension-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm;margin-bottom:2mm;break-inside:avoid}
+.rp-dimension-six {grid-template-columns:repeat(6,minmax(0,1fr))}
+.rp-dimension-six .rp-dimension-card {padding:1.3mm 2mm}
+.rp-dimension-six .rp-dimension-card strong {font-size:10.5pt}
+.rp-dimension-six .rp-dimension-card>span {font-size:9pt}
+.rp-dimension-six .rp-dimension-card b {font-size:16pt}
+.rp-dimension-card {padding:2mm 3mm;border:.25mm solid var(--line);border-top:.65mm solid var(--gold);background:var(--gold-bg);min-width:0;break-inside:avoid;display:flex;flex-direction:column}
+.rp-dimension-card>span {display:block;color:var(--gold);font-size:10pt;font-weight:700}
+.rp-dimension-card strong {display:block;font-size:14pt;line-height:1.3;overflow-wrap:anywhere}
+.rp-dimension-winner {display:block}
+.rp-dimension-card b {margin-top:auto;display:block;color:var(--gold);font-size:19pt;line-height:1.3;font-variant-numeric:tabular-nums}
+.rp-dimension-card small {font-size:9pt;color:var(--muted)}
 .rp-annual-right {margin:3mm 0 0}
 .rp-narrative,.rp-annual-awards {break-inside:auto}
 .rp-award-grid,.rp-mgrid {display:block}

@@ -146,3 +146,24 @@ test("打印长内容、长昵称、模型零调用与主题前后数据一致",
   assert.deepEqual({...other.annual,motto:false},{...r.annual,motto:false})
   assert.equal(reportHtml(r).replace(/生成时间 [^·]+/g,"生成时间"),html.replace(/生成时间 [^·]+/g,"生成时间"))
 })
+
+
+test("年度头号大奖之后、年度众生相之前显示六维最高分，保留并列、转义及旧缓存提示",async()=>{
+ const {buildReport,reportHtml}=await report;
+ const source=fixture();Object.assign(source,{start:"2026-01-01",end:"2026-12-31",groupName:"唐人街",hasBackground:true});
+ const oldHtml=reportHtml(await buildReport(source));
+ assert.match(oldHtml,/暂无候选人完整六维评分/);
+ source.ai.annual.tang.candidateScores=[
+   {user:"b",radar:source.ai.annual.tang.radar},
+   {user:"a",radar:{"抽象程度":99,"原创能力":90,"传染能力":100,"单位消息唐度":10,"正经反差":90,"精神内核":0}}];
+ const r=await buildReport(source),html=reportHtml(r);
+ assert.equal(r.annual.tang.leaders.length,6);
+ assert.deepEqual(r.annual.tang.leaders[1],{dim:"原创能力",score:90,winners:["&lt;乙&gt;","甲"]});
+ assert.equal((html.match(/class="rp-dimension-card"/g)||[]).length,6);
+ assert.match(html,/原创能力 · 并列第一/);
+ assert.match(html,/<span class="rp-dimension-winner">&lt;乙&gt;<\/span><span class="rp-dimension-winner">甲<\/span>/);
+ assert.ok(html.indexOf('class="rp-dimension-awards')>html.indexOf("年度头号大奖"));
+ assert.ok(html.indexOf('class="rp-dimension-awards')<html.indexOf('class="rp-narrative"'));
+ delete source.ai.annual;
+ assert.ok(!reportHtml(await buildReport(source)).includes('class="rp-dimension-awards'));
+});

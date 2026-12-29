@@ -2,7 +2,7 @@
 // already-loaded analysis state — no model calls, no network. The layout flows
 // across as many pages as the content needs (no single-page constraint).
 import {overviewOf} from "./annual.js";
-import {radarSvg} from "./tang.js";
+import {radarSvg, dimensionLeaders, canRefreshScores} from "./tang.js";
 import {analysisTextOf} from "./mentions.js";
 import {clean, stats as rolesStats} from "./roles.js";
 import {awards as fixedAwards} from "./fun.js";
@@ -59,8 +59,10 @@ export async function buildReport(source) {
     speech:speeches[i] || "",
   }));
   const stats = overviewOf(messages);
-  const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable ?
-    {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner)} : null;
+  const tang = annual && ai.annual.tang && !ai.annual.tang.note && !ai.annual.tang.unavailable && !ai.annual.tang.error && ai.annual.tang.winner ?
+    {...ai.annual.tang, winnerName: nameOf(ai.annual.tang.winner),
+      leaders: dimensionLeaders(ai.annual.tang).map(row=>({...row,winners:row.winners.map(nameOf)})),
+      canRefreshScores: canRefreshScores(ai.annual.tang)} : null;
   const range = `${source.start} 至 ${source.end}`;
   const fileName = annual && source.start.slice(0,4) === source.end.slice(0,4) ?
     `${source.groupName}_${source.start.slice(0,4)}年度群聊总结.pdf` :
@@ -201,6 +203,19 @@ export function reportHtml(r) {
     <section class="rp-panel">${head("成员一句话年度总结")}
       ${r.annual.perMember.map(p=>`<div class="rp-person"><strong>${p.name}</strong><span>${p.line}</span></div>`).join("")}
     </section>` : "";
+  const leaders = r.annual?.tang?.leaders || [];
+  // A6 strip for normal names; wrap to two rows for long/tied names without truncation.
+  const wideDimensions = leaders.some(row=>row.winners.join("、").length>34);
+  const dimensionRows = wideDimensions ? [leaders.slice(0,3),leaders.slice(3)] : [leaders];
+  const dimensionBand = !r.annual?.tang ? "" : leaders.length ? `
+      <div class="rp-dimension-awards${leaders.every(row=>row.winners.join("、").length<160)?" rp-dimension-keep":""}">
+        <div class="rp-keep-start"><h4>年度六维单项冠军</h4><p class="rp-dimension-note">终评候选人中各维度最高分 · AI 趣味评价 · 满分 100</p>
+        <div class="rp-dimension-row${wideDimensions?"":" rp-dimension-six"}">${dimensionRows[0].map(dimensionCard).join("")}</div></div>
+        ${wideDimensions?`<div class="rp-dimension-row">${dimensionRows[1].map(dimensionCard).join("")}</div>`:""}
+      </div>` : `<div class="rp-dimension-awards"><h4>年度六维单项冠军</h4><p class="rp-empty">暂无候选人完整六维评分。请在年度总结页点击「${r.annual.tang.canRefreshScores?"本页 AI 分析":"重新分析"}」补充评分后重新导出。</p></div>`;
+  function dimensionCard(row) {
+    return `<div class="rp-dimension-card"><span>${escape(row.dim)}${row.winners.length>1?" · 并列第一":""}</span><strong>${row.winners.map(name=>`<span class="rp-dimension-winner">${name}</span>`).join("")}</strong><b>${escape(row.score)}<small> / 100</small></b></div>`;
+  }
   const annualBand = !r.annual ? "" : `
     <section class="rp-annual">
       ${r.annual.tang ? `
@@ -210,6 +225,7 @@ export function reportHtml(r) {
         <p class="rp-tang-reason">${escape(r.annual.tang.reason)}</p>
         <div class="rp-tang-radar">${radarSvg(r.annual.tang.radar)}</div>
       </div>` : `<div class="rp-tang rp-tang-miss"><span class="rp-tang-kicker">✦ 年度头号大奖</span><p>暂未完成「年度唐达人」评选。</p></div>`}
+      ${dimensionBand}
       <div class="rp-annual-right">
         <div class="rp-narrative"><h4>${caption("年度众生相")}</h4><p>${r.annual.narrative}</p></div>
         <div class="rp-annual-awards">${withHeading("年度奖项",r.annualAwards.map(awardCard),`<p class="rp-empty">${r.awardsError ? "年度奖项生成失败（"+r.awardsError+"），重新分析可重试。" : r.awardsNote || "暂无年度奖项。"}</p>`)}</div>

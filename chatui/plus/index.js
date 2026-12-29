@@ -225,13 +225,17 @@ export function openPlus(host) {
     if (tab==="fun" && (ctx.messages.length<5 || new Set(ctx.messages.map(m=>m.user)).size<2))
       return progress("至少需要两人、五条消息才能生成群聊众生相。");
     const prior = records[slot()];
-    if (!reset && prior && !prior.partial && prior.size===ctx.messages.length) return progress("已加载缓存，无需重复分析。");
+    const complete = prior && !prior.partial && prior.size===ctx.messages.length;
+    const scoresOnly = !reset && tab==="annual" && complete && annual.canRefreshScores(prior.value?.tang);
+    if (!reset && complete && !scoresOnly) return progress("已加载缓存，无需重复分析。");
     if (!host.model) return progress("本地统计可用。生成内容请先在原模型菜单中选择 API 模型。");
-    if (!confirm("授权将"+range+"的本页分析素材（可能含聊天原文、昵称、画像和互动统计）分批发送至 "+host.model+"？"+(reset?"本次将跳过已有缓存。":"相同批次将优先复用缓存。"))) return;
+    if (!confirm(scoresOnly ?
+      "授权将"+range+"的已有年度候选事件素材发送至 "+host.model+"，仅补充六维单项评分？保留原年度总结和总冠军。" :
+      "授权将"+range+"的本页分析素材（可能含聊天原文、昵称、画像和互动统计）分批发送至 "+host.model+"？"+(reset?"本次将跳过已有缓存。":"相同批次将优先复用缓存。"))) return;
     run(async signal=>{
       const job = tab === "fun" ? style.value : tab;
       await begin(signal);
-      await attachLabels(ctx, cache, progress, signal);
+      if (!scoresOnly) await attachLabels(ctx, cache, progress, signal);
       async function checkpoint(value,partial=true) {
         const record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
         await cache({action:"save",feature:tab,style:style.value,value:record});
@@ -252,7 +256,8 @@ export function openPlus(host) {
       }
       let value;
       try {
-        value = await tabs[tab].analyze({...ctx,signal,ask,checkpoint,prior:reset ? undefined : prior?.value,style:style.value});
+        const analysis = scoresOnly ? annual.refreshTangScores : tabs[tab].analyze;
+        value = await analysis({...ctx,signal,ask,checkpoint,prior:reset ? undefined : prior?.value,style:style.value});
         failedBatch.delete(job);
       } catch (error) {
         if (!signal.aborted) failedBatch.set(job,batch);
