@@ -60,7 +60,10 @@ export async function analyze(ctx) {
       情绪:m.emotion,意图:m.intent,内容:String(m.text || m.type || "[非文本]").slice(0,200)};
   }
   const times = new Map();
-  const size = 48;
+  // 96 per batch (~20KB prompt) halves the model calls versus 48; the numbered-list
+  // attention of lighter models degrades past this, so spot-check classification
+  // quality before raising it further.
+  const size = 96;
   // Any prior label for a message in this window is reused, whatever shape the
   // overlap has (resume, older days added, holes from other windows). Prior topic
   // names stay out of 已有分类 so fresh batches keep their own causal context.

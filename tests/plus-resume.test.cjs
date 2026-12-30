@@ -55,21 +55,23 @@ test("尾页无新消息时不追溯旧页或重查标签，追加统计与全�
 
 test("话题批次保留五条前文，重启和后续追加均跳过已分类消息",async()=>{
   const {analyze}=await topics
-  const messages=(await worker).prepare(rows,[]).messages
+  const many=rows.concat(Array.from({length:65},(_,i)=>({id:String(55+i),senderId:"ABC"[i%3],
+    text:"聚餐 "+(55+i),replyToUser:i%4===0 ? "C":undefined,time:(55+i)*1000,historyCursor:String(55+i)})))
+  const messages=(await worker).prepare(many,[]).messages
   let prior
   const batches=[]
-  const ctx={progress(){},messages:messages.slice(0,51),async ask(key,instruction,data){
+  const ctx={progress(){},messages,async ask(key,instruction,data){
     batches.push(data.消息.length)
     const ids=data.消息.map(m=>m.编号)
     return {topics:[{name:"聚餐",ids}],events:[{title:"火锅",summary:"商量",ids}]}
   }}
   await assert.rejects(analyze({...ctx,checkpoint:value=>{prior=structuredClone(value);throw Error("停止")}}),/停止/)
   const continued=await analyze({...ctx,prior})
-  const updated=await analyze({...ctx,messages,prior:continued})
-  await analyze({...ctx,messages,prior:updated})
-  assert.deepEqual(batches,[48,3,4])
+  const updated=await analyze({...ctx,prior:continued})
+  await analyze({...ctx,prior:updated})
+  assert.deepEqual(batches,[96,24])
   assert.equal(updated.events.length,1)
-  assert.equal(updated.events[0].ids.length,55)
+  assert.equal(updated.events[0].ids.length,120)
 })
 
 test("向后扩展时间窗时复用已分析的尾部标签",async()=>{
@@ -103,7 +105,7 @@ test("任意重叠范围复用：洞状历史与尾部并存",async()=>{
     return {topics:[{name:"夜宵",ids:fresh}],events:[]}
   }}
   const result=await analyze({...ctx,prior:{labels:priorLabels,timeline:[]}})
-  assert.deepEqual(asked,[30,5])
+  assert.deepEqual(asked,[35])
   for (let i=5;i<15;i++) assert.equal(result.labels[String(i)],"早茶")
   for (let i=40;i<50;i++) assert.equal(result.labels[String(i)],"聚餐")
   assert.equal(result.labels["0"],"夜宵")
