@@ -65,11 +65,15 @@ class AccountAPI:
                 if sessions.get("messagesReady", True):
                     actual, workdir, _ = self.backend._scoped_identity()
                 else:
-                    verified = getattr(self.backend.source, "verified_identity", None)
-                    if callable(verified):
-                        actual, workdir = verified(messages=False)
+                    leased = getattr(self.backend.source, "leased_identity", None)
+                    if callable(leased):
+                        actual, workdir = leased(messages=False)
                     else:
-                        actual, workdir = self.backend.source.identity()
+                        verified = getattr(self.backend.source, "verified_identity", None)
+                        if callable(verified):
+                            actual, workdir = verified(messages=False)
+                        else:
+                            actual, workdir = self.backend.source.identity()
                 if actual != account:
                     raise AccountConflict("微信账号已变化，请刷新")
                 self.store.register(actual, workdir, *display)
