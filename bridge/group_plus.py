@@ -37,6 +37,7 @@ def parse_model_json(raw):
         result = json.loads(raw)
     except ValueError:
         result = None
+    load_error = None
     if result is None:
         # Tolerate one JSON value embedded in surrounding prose.
         start = min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=-1)
@@ -44,10 +45,18 @@ def parse_model_json(raw):
         if 0 <= start < end:
             try:
                 result = json.loads(raw[start:end + 1])
-            except ValueError:
+            except ValueError as exc:
+                load_error = str(exc)
                 result = None
     if not isinstance(result, dict) or not result:
-        raise ValueError("invalid analysis JSON: " + re.sub(r"\s+", " ", raw)[:120])
+        brief = re.sub(r"\s+", " ", raw)
+        # The tail separates output truncation (cut mid-array) from model syntax
+        # slips; the json error names the exact spot. Both stay within the UI cap.
+        detail = brief[:110] + ("…（共%d字）尾部:%s" % (len(brief), brief[-110:])
+                               if len(brief) > 220 else "")
+        if load_error:
+            detail += "〔%s〕" % load_error
+        raise ValueError("invalid analysis JSON: " + detail)
     return result
 
 
