@@ -2,6 +2,7 @@
 import json
 import unittest
 
+from group_plus import model_safe
 from node_analysis import fix_surrogates
 
 
@@ -35,6 +36,29 @@ class FixSurrogatesTests(unittest.TestCase):
     def test_ascii_fast_path_keeps_objects_untouched(self):
         payload = {"a": "plain", "b": ["x", 1, {"c": True}]}
         self.assertEqual(fix_surrogates(payload), payload)
+
+
+class ModelSafeTests(unittest.TestCase):
+    def test_quotes_and_backslashes_become_fullwidth_lookalikes(self):
+        cleaned = model_safe({"内容": '他说"吃饭"{C:\\Users\\test}', "编号": 1, "情绪": "正面"})
+        self.assertEqual(cleaned["内容"], "他说＂吃饭＂{C:＼Users＼test}")
+        self.assertEqual(cleaned["编号"], 1)
+        json.dumps(cleaned, ensure_ascii=False)  # trivially encodable
+
+    def test_model_output_with_echoed_quotes_now_parses(self):
+        # The failing real batch: summary echoed raw quotes from chat text.
+        raw = '{"topics":[{"name":"其他","ids":[1]}],"events":[{"title":"t","summary":"一句\\"很好\\"收尾","ids":[2]}]}'
+        broken = raw.replace('\\"', '"')  # simulate unescaped echo
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(broken)
+        material = {"样本": ["一句\"很好\"收尾"]}
+        prompt = json.dumps(model_safe(material), ensure_ascii=False)
+        self.assertNotIn('"很好"', prompt)  # the model can no longer echo raw-quoted phrases
+        self.assertIn("＂很好＂", prompt)
+
+    def test_keys_and_numbers_untouched(self):
+        cleaned = model_safe({"a\"b": 1, "list": [2, None, True]})
+        self.assertEqual(cleaned, {"a\"b": 1, "list": [2, None, True]})
 
 
 if __name__ == "__main__":
