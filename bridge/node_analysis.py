@@ -21,6 +21,29 @@ from profile_signals import validate_style_evidence
 from portrait_contracts import valid_mbti_basis, valid_portrait_evidence
 
 
+def fix_surrogates(value):
+    """Replace unpaired UTF-16 surrogates with U+FFFD across a payload tree.
+
+    The UI slices chat text at UTF-16 code-unit boundaries, so a cut through an
+    emoji surrogate pair leaves a lone half that reaches the bridge escaped in
+    JSON but cannot be encoded to UTF-8 on the worker stdin. Proper pairs decode
+    to single code points and pass through untouched.
+    """
+    if isinstance(value, str):
+        if value.isascii():
+            return value
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            value = "".join(ch if not 0xD800 <= ord(ch) <= 0xDFFF else "\ufffd" for ch in value)
+        return value
+    if isinstance(value, dict):
+        return {key: fix_surrogates(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [fix_surrogates(item) for item in value]
+    return value
+
+
 class NodeAnalysis:
     def __init__(self, settings_path=None, *, api_only=False):
         self.condition = threading.Condition()
@@ -261,7 +284,8 @@ class NodeAnalysis:
             if on_stream_delta is not None:
                 self.stream_callbacks[request_id] = on_stream_delta
             try:
-                process.stdin.write(json.dumps({"id": request_id, **payload}, ensure_ascii=False) + "\n")
+                process.stdin.write(json.dumps({"id": request_id, **fix_surrogates(payload)},
+                                               ensure_ascii=False) + "\n")
                 process.stdin.flush()
             except Exception:
                 self.stream_callbacks.pop(request_id, None)

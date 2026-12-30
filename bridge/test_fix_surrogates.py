@@ -1,0 +1,41 @@
+"""Lone UTF-16 surrogates from UI-side slicing must never reach the worker stdin or digests."""
+import json
+import unittest
+
+from node_analysis import fix_surrogates
+
+
+class FixSurrogatesTests(unittest.TestCase):
+    def test_proper_pairs_and_plain_text_pass_through(self):
+        emoji = json.loads('"\\ud83d\\ude00"')  # 😀 as one code point
+        self.assertEqual(fix_surrogates(emoji), emoji)
+        self.assertEqual(fix_surrogates("普通中文 text"), "普通中文 text")
+        self.assertEqual(fix_surrogates(42), 42)
+        self.assertIsNone(fix_surrogates(None))
+
+    def test_lone_surrogate_is_replaced_with_replacement_character(self):
+        lone = json.loads('"\\ud83d"')  # high surrogate without its pair
+        fixed = fix_surrogates("前缀" + lone + "后缀")
+        self.assertEqual(fixed, "前缀\ufffd后缀")
+        fixed.encode("utf-8")  # must now be encodable
+
+    def test_low_surrogate_alone_is_replaced(self):
+        lone = json.loads('"\\ude00"')
+        self.assertEqual(fix_surrogates(lone), "\ufffd")
+
+    def test_nested_payload_is_cleaned_and_valid_json_round_trips(self):
+        lone = json.loads('"\\ud83d"')
+        payload = {"cmd": "model:generate", "prompt": {"消息": [{"编号": 1, "内容": "聊天" + lone}]},
+                   "flags": [True, lone, 7]}
+        cleaned = fix_surrogates(payload)
+        json.dumps(cleaned, ensure_ascii=False).encode("utf-8")  # the failing encode
+        self.assertEqual(cleaned["prompt"]["消息"][0]["内容"], "聊天\ufffd")
+        self.assertEqual(cleaned["flags"][1], "\ufffd")
+
+    def test_ascii_fast_path_keeps_objects_untouched(self):
+        payload = {"a": "plain", "b": ["x", 1, {"c": True}]}
+        self.assertEqual(fix_surrogates(payload), payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
