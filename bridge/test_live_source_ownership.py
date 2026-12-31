@@ -30,7 +30,7 @@ class OwnershipCacheTests(unittest.TestCase):
     def test_ttl_starts_before_query_not_on_completion(self):
         clock = [100.0]
         def slow(_paths):
-            clock[0] += 2.0
+            clock[0] += live_source.OWNERSHIP_TTL_SECONDS + 1.0
             return ((42, 10.0),)
         with patch("live_source.time.monotonic", side_effect=lambda: clock[0]), \
                 patch("live_source.file_owners", side_effect=slow) as query:

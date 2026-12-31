@@ -50,7 +50,7 @@ test("年度分析：逐月小结+全年综合，模型只见成员编号与编�
   // 本测试的模型桩不产出事件，终评按设计跳过（证据不足不评选）。
   assert.deepEqual(calls.map(c=>c.key),
     ["annual-month-v1","annual-month-v1","annual-summary-v1","annual-awards-v1",
-     "tang-month-v1","tang-month-v1"])
+     "tang-month-v1","tang-month-v1","tang-members-v1"])
   assert.equal(calls[0].data.月份,"2026-01")
   // 模型数据不含真实昵称/ID。
   for (const {data} of calls) assert.ok(!JSON.stringify(data).includes("甲") && !JSON.stringify(data).includes('"a"'))
@@ -79,7 +79,7 @@ test("年度分析断点续传：已有月度小结不再重发，缺失月份�
   }
   const value = await analyze(ctx)
   // 唐达人月度批次也按 data.月份 记录（无事件 → 不进终评）。
-  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1","2026-01","2026-03"])
+  assert.deepEqual(keys,["2026-03","annual-summary-v1","annual-awards-v1","2026-01","2026-03","tang-members-v1"])
   assert.equal(value.months["2026-01"],"一月小结（缓存）")
   assert.equal(value.months["2026-03"],"三月小结。")
 })
@@ -92,3 +92,24 @@ test("月度小结或年度综合格式错误时明确报错",async()=>{
   ctx.ask = async()=>({})
   await assert.rejects(analyze(ctx),/格式错误/)
 })
+
+test("断点续传根据每月独立映射重绑模型编号，月度与年度保存真实引用",async()=>{
+ const {analyze}=await annual;
+ const ctx=fixture();
+ ctx.prior={months:{"2026-01":"成员1开启话题"},monthRefs:{"2026-01":{"成员1":"a"}}};
+ const calls=[];
+ ctx.ask=async(key,instruction,data)=>{
+  calls.push({key,data});
+  if(key==="annual-month-v1")return {summary:"成员1总结三月"};
+  if(key==="annual-summary-v1")return {narrative:"成员1和成员2完成年度总结",perMember:[{member:"成员1",line:"成员2的搭档"}]};
+  return {};
+ };
+ const result=await analyze(ctx);
+ assert.equal(result.monthRefs["2026-01"]["成员1"],"a");
+ assert.equal(result.monthRefs["2026-03"]["成员1"],"b");
+ assert.equal(result.yearRefs["成员1"],"b");
+ const year=calls.find(x=>x.key==="annual-summary-v1").data;
+ assert.equal(year.各月小结[0].小结,"成员2开启话题");
+ assert.equal(year.各月小结[1].小结,"成员1总结三月");
+ assert.ok(!JSON.stringify(year).includes('"a"')&&!JSON.stringify(year).includes('"b"'));
+});

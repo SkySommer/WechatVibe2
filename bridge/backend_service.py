@@ -491,11 +491,15 @@ class Backend:
         """Resolve the real login without requiring message shards or analysis state."""
         if self.closing:
             raise AccountUnavailableError()
-        verified = getattr(self.source, "verified_identity", None)
-        if callable(verified):
-            account, _workdir = verified(messages=False)
+        leased = getattr(self.source, "leased_identity", None)
+        if callable(leased):
+            account, _workdir = leased(messages=False)
         else:
-            account, _workdir = self.source.identity()
+            verified = getattr(self.source, "verified_identity", None)
+            if callable(verified):
+                account, _workdir = verified(messages=False)
+            else:
+                account, _workdir = self.source.identity()
         if not isinstance(account, str) or not account:
             raise AccountUnavailableError()
         return account
@@ -728,14 +732,18 @@ class Backend:
     def _scoped_identity(self):
         if self.closing:
             raise AccountUnavailableError()
-        verified = getattr(self.source, "verified_identity", None)
-        if callable(verified):
-            account, workdir = verified(messages=True)
+        leased = getattr(self.source, "leased_identity", None)
+        if callable(leased):
+            account, workdir = leased(messages=True)
         else:
-            ready = getattr(self.source, "require_messages_ready", None)
-            if callable(ready):
-                ready()
-            account, workdir = self.source.identity()
+            verified = getattr(self.source, "verified_identity", None)
+            if callable(verified):
+                account, workdir = verified(messages=True)
+            else:
+                ready = getattr(self.source, "require_messages_ready", None)
+                if callable(ready):
+                    ready()
+                account, workdir = self.source.identity()
         scope = (str(account), str(Path(workdir).resolve()))
         with self.analysis_cache_scope_lock:
             changed = self.analysis_cache_scope is not None and self.analysis_cache_scope != scope
@@ -771,14 +779,18 @@ class Backend:
         if len(scope) > 2:
             self.source.assert_binding(scope[2])
             return
-        verified = getattr(self.source, "verified_identity", None)
-        if callable(verified):
-            account, workdir = verified(messages=True)
+        leased = getattr(self.source, "leased_identity", None)
+        if callable(leased):
+            account, workdir = leased(messages=True)
         else:
-            ready = getattr(self.source, "require_messages_ready", None)
-            if callable(ready):
-                ready()
-            account, workdir = self.source.identity()
+            verified = getattr(self.source, "verified_identity", None)
+            if callable(verified):
+                account, workdir = verified(messages=True)
+            else:
+                ready = getattr(self.source, "require_messages_ready", None)
+                if callable(ready):
+                    ready()
+                account, workdir = self.source.identity()
         if (str(account), str(Path(workdir).resolve())) != scope:
             raise AccountChangedError()
 
@@ -834,7 +846,11 @@ class Backend:
         account = None
         if isinstance(self.source, WeChatSource) or self.source.db is not None:
             try:
-                account, _ = self.source.identity()
+                leased = getattr(self.source, "leased_identity", None)
+                if callable(leased):
+                    account, _ = leased()
+                else:
+                    account, _ = self.source.identity()
                 state = "ready"
             except AccountUnavailableError as exc:
                 state, error = "account-unavailable", str(exc)

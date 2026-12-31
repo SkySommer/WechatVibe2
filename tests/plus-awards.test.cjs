@@ -63,6 +63,7 @@ test("动态奖项生成：范围与年度使用不同键，年度携带月度�
   assert.equal(calls[0].key,"awards-v1")
   assert.ok(!calls[0].instruction.includes("年度") || !calls[0].instruction.includes("以「年度」开头"))
   assert.ok(range.awards.length===1 && range.awards[0].evidence==="0")
+  assert.equal(range.memberRefs["成员1"],range.awards[0].winners[0])
   // 模型数据不得包含真实昵称。
   assert.ok(!JSON.stringify(calls[0].data).includes("甲"))
   calls.length = 0

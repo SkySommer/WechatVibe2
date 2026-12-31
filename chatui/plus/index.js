@@ -6,13 +6,14 @@ import * as fun from "./fun.js";
 import * as annual from "./annual.js";
 import * as summaries from "./summaries.js";
 import {buildReport, reportHtml} from "./report.js";
+import {preservedCacheVersions} from "./report-member-refs.js";
 import {joinAlias, pendingMentionCounts, pendingMentionFirstSeen, splitAlias} from "./mentions.js";
 
 import {collect,compatible,requireRunning,attachLabels} from "./resume.js";
 
 const tabs = {network,roles,topics,fun,annual};
 const versions = Object.fromEntries(Object.entries(tabs).map(([name,mod]) =>
-  [name, (mod.revision || "") + "/" + mod.analyze.toString()]));
+  [name, preservedCacheVersions[name] || (mod.revision || "") + "/" + mod.analyze.toString()]));
 versions.member_summaries = summaries.revision + "/" + summaries.analyze.toString();
 const labels = ["关系网络","群内角色","话题热点","趣味分析","年度总结"];
 // High-volume batches may run on the configured light model; its checkpoints and
@@ -152,7 +153,7 @@ export function openPlus(host) {
           (name==="network" && record.size===stats.messages.length)) ai[name] = record.value;
     }
     const members = stats.members.map(m=>({...m,profile:saved.profiles?.[m.id] || m.profile,
-      name:aliasMap[m.id]?.reportName || m.name}));
+      baseName:m.name,name:aliasMap[m.id]?.reportName || m.name}));
     ctx = {...stats,members,ai,refresh,progress,groupProfile:saved.profiles?.[host.groupId],
       yearLabel:start.value.slice(0,4)+"年度",
       setRange(startDate,endDate) { start.value = startDate; end.value = endDate; load(false); },
@@ -225,26 +226,31 @@ export function openPlus(host) {
     if (tab==="fun" && (ctx.messages.length<5 || new Set(ctx.messages.map(m=>m.user)).size<2))
       return progress("至少需要两人、五条消息才能生成群聊众生相。");
     const prior = records[slot()];
-    if (!reset && prior && !prior.partial && prior.size===ctx.messages.length) return progress("已加载缓存，无需重复分析。");
+    const complete = prior && !prior.partial && prior.size===ctx.messages.length;
+    const scoresOnly = !reset && tab==="annual" && complete && annual.needsScoreSupplement(ctx,prior.value);
+    if (!reset && complete && !scoresOnly) return progress("已加载缓存，无需重复分析。");
     if (!host.model) return progress("本地统计可用。生成内容请先在原模型菜单中选择 API 模型。");
-    if (!confirm("授权将"+range+"的本页分析素材（可能含聊天原文、昵称、画像和互动统计）分批发送至 "+host.model+"？"+(reset?"本次将跳过已有缓存。":"相同批次将优先复用缓存。"))) return;
+    if (!confirm(scoresOnly ?
+      "授权将"+range+"的已有年度候选事件素材发送至 "+host.model+"，仅补充缺失的候选人与全体成员六维评分？复用已有评分，保留原年度总结和总冠军。" :
+      "授权将"+range+"的本页分析素材（可能含聊天原文、昵称、画像和互动统计）分批发送至 "+host.model+"？"+(reset?"本次将跳过已有缓存。":"相同批次将优先复用缓存。"))) return;
     run(async signal=>{
       const job = tab === "fun" ? style.value : tab;
       await begin(signal);
-      await attachLabels(ctx, cache, progress, signal);
+      if (!scoresOnly) await attachLabels(ctx, cache, progress, signal);
       async function checkpoint(value,partial=true) {
         const record = {value,partial,token:ctx.token,size:ctx.messages.length,last:ctx.messages.at(-1).id};
         await cache({action:"save",feature:tab,style:style.value,value:record});
         records[job] = record;
+        if(tab==="annual"&&!partial)ctx.ai.annual=value;
         signal.throwIfAborted();
       }
       let batch = 0;
-      async function ask(key,instruction,data) {
+      async function ask(key,instruction,data,options={}) {
         requireRunning(host,signal);
         const detail = get("[role=status]");
         if (!detail.textContent.includes("/")) progress("正在分析 · 第 "+(batch+1)+" 批");
         batch++;
-        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || failedBatch.get(job) === batch};
+        const body = {key,instruction,data,bounds,version:versions[tab],approved:true,force:reset || options.force===true || failedBatch.get(job) === batch};
         if (host.lightSourceId && lightKeys.has(key)) body.tier = "light";
         const result = await host.ask(body,signal);
         signal.throwIfAborted();
@@ -252,7 +258,8 @@ export function openPlus(host) {
       }
       let value;
       try {
-        value = await tabs[tab].analyze({...ctx,signal,ask,checkpoint,prior:reset ? undefined : prior?.value,style:style.value});
+        const analysis = scoresOnly ? annual.refreshAnnualScores : tabs[tab].analyze;
+        value = await analysis({...ctx,signal,ask,checkpoint,prior:reset ? undefined : prior?.value,style:style.value});
         failedBatch.delete(job);
       } catch (error) {
         if (!signal.aborted) failedBatch.set(job,batch);
@@ -495,7 +502,7 @@ export function openPlus(host) {
       try {
         aliasMap = await host.saveAliases(entries);
         aliasDraft.clear();
-        if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.name;
+        if (ctx?.members) for (const m of ctx.members) m.name = aliasMap[m.id]?.reportName || m.baseName || m.name;
         render();
         progress("昵称映射已保存 · 报告显示名即时生效，@匹配（含历史别名）用于后续分析（不触发重新分析）");
       } catch (error) {
@@ -607,10 +614,14 @@ export function openPlus(host) {
       progress("正在生成 PDF 版面…（本地排版，无模型调用）");
       const payload = await buildReport({messages:ctx.messages,members:ctx.members,network:ctx.network,
         ai:ctx.ai,start:start.value,end:end.value,groupName:host.name,style:style.value,
-        hasBackground:!!background,progress:ctx.progress});
+        hasBackground:!!background,backgroundTitle:String(background?.content||"").trimStart().split(/\r?\n/,1)[0],
+        roster:host.roster,reportNames:aliasMap,
+        cacheComplete:{annual:!!records.annual && !records.annual.partial && records.annual.size===ctx.messages.length,
+          fun:!!records[style.value] && !records[style.value].partial && records[style.value].size===ctx.messages.length},
+        progress:ctx.progress});
       if (!window.desktopHost?.exportPlusPdf) return progress("PDF 导出仅在桌面客户端可用。");
       const result = await window.desktopHost.exportPlusPdf({html:reportHtml(payload),
-        fileName:payload.fileName});
+        fileName:payload.fileName,avatarSources:payload.avatarSources});
       progress(result?.saved ? "PDF 已导出（"+(result.pages||"?")+" 页）："+result.path : "已取消导出。");
     });
   };

@@ -36,6 +36,9 @@ SERVICE_ACCOUNT_IDS = frozenset({
 })
 SERVICE_ACCOUNT_SUFFIXES = frozenset({"placeholder_foldgroup", "weclaw", "kefu.openim"})
 ADVISOR_IDENTITY_LEASE_SECONDS = 2.0
+# Identity checks re-prove the live account far less often than it can change; a
+# bounded lease keeps the ~1s-CPU Restart Manager proof off the per-request path.
+IDENTITY_LEASE_SECONDS = 10.0
 
 
 def is_service_account(user):
@@ -467,6 +470,22 @@ class WeChatSource:
     def identity(self):
         return self.verified_identity()
 
+    def leased_identity(self, *, messages=False):
+        """Recently verified identity for high-frequency non-advisor consumers.
+
+        Health polls and per-request binding checks run far more often than the live
+        account can change, and every fresh verification pays a ~1s-CPU Restart
+        Manager query — enough of them starve the whole HTTP server. The lease keeps
+        the reader/generation/readiness discipline, so any reader change, scope reset
+        or readiness flip still forces a fresh proof; advisors keep their own shorter
+        lease and verified_identity stays fresh for every call.
+        """
+        leased = self._leased_advisor_identity(messages, lease=IDENTITY_LEASE_SECONDS)
+        if leased is not None:
+            return leased
+        # Fall through the public identity probe so overrides and patches engage.
+        return self.identity() if not messages else self.verified_identity(messages=True)
+
     def verified_identity(self, *, messages=False):
         with self.lock:
             try:
@@ -505,7 +524,7 @@ class WeChatSource:
         with self._advisor_identity_lock:
             return self._advisor_binding_generation
 
-    def _leased_advisor_identity(self, messages):
+    def _leased_advisor_identity(self, messages, *, lease=None):
         with self._advisor_identity_lock:
             if self.closed:
                 raise AccountUnavailableError()
@@ -517,7 +536,7 @@ class WeChatSource:
                 self._advisor_binding = None
                 self._advisor_binding_generation += 1
                 return None
-            if time.monotonic() - completed_at >= ADVISOR_IDENTITY_LEASE_SECONDS:
+            if time.monotonic() - completed_at >= (ADVISOR_IDENTITY_LEASE_SECONDS if lease is None else lease):
                 return None
             if messages and not ready:
                 raise MessagesUnavailableError()

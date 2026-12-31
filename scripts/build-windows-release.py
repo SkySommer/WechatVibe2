@@ -77,6 +77,7 @@ ASAR_SCRIPTS = (
     "scripts/desktop-main.cjs",
     "scripts/runtime-paths.cjs",
     "scripts/real-client-shell.cjs",
+    "scripts/report-avatars.cjs",
     "scripts/real-client-preload.cjs",
     "scripts/real-client-recovery.cjs",
     "scripts/real-client-update.cjs",

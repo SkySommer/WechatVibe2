@@ -50,7 +50,10 @@ CONFIG_SCAN_PAIR_HITS = 16_384
 CONFIG_SCAN_METRICS = ("anchors", "pairs", "scan_bytes", "scan_regions",
                        "read_gaps", "candidates")
 
-OWNERSHIP_TTL_SECONDS = 1.5
+# Restart Manager queries cost ~1s of CPU each; ownership only changes when WeChat
+# starts, exits or switches account. PID+creation-time re-verification against live
+# psutil data happens per call, so a longer window does not weaken that guard.
+OWNERSHIP_TTL_SECONDS = 15.0
 _OWNERSHIP_CACHE_LIMIT = 64
 _ownership_condition = threading.Condition(threading.RLock())
 _ownership_cache = {}

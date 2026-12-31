@@ -21,7 +21,10 @@ const FINAL_OK = {winner:"成员1",title:"下载器之神",reason:"低频但每�
   radar:{"抽象程度":88,"原创能力":90,"传染能力":76,"单位消息唐度":95,"正经反差":70,"精神内核":82},
   scenes:[{n:1,note:"下载器事件现场"},{n:3,note:"显卡驱动论证"},{n:2,note:"群友集体反应"}],
   quote:{n:1,note:"年度语录"},behaviors:["把工具链当玄学","深夜发病"],differences:"比高频成员少说十倍的话，产出十倍的场面。",
-  nominees:[{member:"成员2",note:"口头唐人，行为不唐"},{member:"成员3",note:"发言量大但行为正常"}]}
+  nominees:[{member:"成员2",note:"口头唐人，行为不唐"},{member:"成员3",note:"发言量大但行为正常"}],
+  candidateScores:[
+    {member:"成员1",radar:{"抽象程度":88,"原创能力":90,"传染能力":76,"单位消息唐度":95,"正经反差":70,"精神内核":82}},
+    {member:"成员3",radar:{"抽象程度":90,"原创能力":90,"传染能力":96,"单位消息唐度":70,"正经反差":99,"精神内核":90}}]}
 
 test("分层评选：逐月事件提取→本地汇总→终评，月度批次走轻量键",async()=>{
   const {analyzeTang,aggregate} = await tang
@@ -53,6 +56,13 @@ test("分层评选：逐月事件提取→本地汇总→终评，月度批次�
   assert.ok(final.候选人.length===2 && JSON.stringify(final).includes("下载器当播放器"))
   // 获奖者映射回真实成员；scenes 指向真实消息。
   assert.equal(value.winner,"b")
+  assert.equal(value.memberRefs["成员1"],"b")
+  const {dimensionLeaders} = await tang;
+  const leaders = dimensionLeaders(value);
+  assert.equal(leaders.length,6);
+  assert.deepEqual(leaders[0],{dim:"抽象程度",score:90,winners:["a"]});
+  assert.deepEqual(leaders[1],{dim:"原创能力",score:90,winners:["b","a"]});
+  assert.deepEqual(leaders[2],{dim:"传染能力",score:96,winners:["a"]});
   assert.equal(value.scenes.length,3)
   assert.ok(value.scenes.every(s=>ctx.messages.some(m=>m.id===s.id)))
   assert.ok(checkpoints.length>=2)
@@ -121,3 +131,42 @@ test("反退化：高发言量、频用唐字、被攻击最多者都不因数�
   assert.equal(candidates[0].events,4)
   assert.ok(candidates.every(c=>!(c.targeted > c.events)))
 })
+
+
+test("旧年度缓存仅补评一次：沿用已有事件，总冠军与其他年度内容不变",async()=>{
+  const {refreshTangScores,canRefreshScores} = await import("../chatui/plus/annual.js");
+  const {dimensionLeaders} = await tang;
+  const ctx=fixture();
+  const prior={narrative:"旧年度总结",awards:{awards:[]},tang:{
+    winner:"b",title:"旧称号",reason:"旧理由",radar:FINAL_OK.radar,
+    months:{"2026-01":[{title:"旧事件",origin:"b",supporters:["c"],target:null,ids:["30","31"],quote:"30"}]}
+  }};
+  assert.ok(canRefreshScores(prior.tang));
+  const original=structuredClone(prior),calls=[];
+  ctx.ask=async(key,instruction,data)=>{
+    calls.push(key);
+    assert.match(instruction,/仅补充/);
+    assert.equal(data.已确定冠军,"成员1");
+    assert.deepEqual(data.原冠军评分,FINAL_OK.radar);
+    return {candidateScores:[FINAL_OK.candidateScores[0],{...FINAL_OK.candidateScores[1],member:"成员2"}]};
+  };
+  const result=await refreshTangScores({...ctx,prior});
+  assert.deepEqual(calls,["tang-final-v1"]);
+  assert.equal(dimensionLeaders(result.tang).length,6);
+  assert.deepEqual({...result,tang:{...result.tang,candidateScores:undefined}},{...original,tang:{...original.tang,candidateScores:undefined}});
+  assert.deepEqual(prior,original);
+  assert.ok(!canRefreshScores(result.tang));
+  ctx.ask=async()=>({candidateScores:[FINAL_OK.candidateScores[0]]});
+  await assert.rejects(refreshTangScores({...ctx,prior}),/评分不完整/);
+  assert.deepEqual(prior,original);
+});
+
+test("缺失或重复评分、冠军分不一致均不生成虚假最高分",async()=>{
+  const {dimensionLeaders}=await tang;
+  const winner={user:"b",radar:FINAL_OK.radar};
+  const other={user:"c",radar:FINAL_OK.candidateScores[1].radar};
+  for(const rows of [undefined,[],[other],[winner,winner],[winner,{...other,radar:{抽象程度:100}}],
+    [{...winner,radar:{...winner.radar,抽象程度:10}},other]]) {
+    assert.deepEqual(dimensionLeaders({winner:"b",radar:FINAL_OK.radar,candidateScores:rows}),[]);
+  }
+});
