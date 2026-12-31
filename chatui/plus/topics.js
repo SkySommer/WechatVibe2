@@ -82,6 +82,15 @@ export async function analyze(ctx) {
     if (e.ids.every(id=>times.has(id))) events.push({...e,ids:[...e.ids]});
   }
   const snapshot = () => ({labels,labelRefs,events:events.filter(e=>e.ids.length>=2),timeline:events});
+  // A provider that persistently rejects one batch (content moderation returns
+  // HTTP 400 forever) must not hold the whole run hostage. Provider-class
+  // failures skip the batch — its messages stay unlabeled so a later analysis
+  // classifies them; identity, suspension and auth errors abort as before.
+  const providerFailure = error => {
+    const text = String(error.serverMessage || error.code || error.message || "");
+    return /provider-error|rate-limit/i.test(text) || (error.status|0) >= 500;
+  };
+  let consecutive = 0;
   for (let i=0; i<ctx.messages.length; i+=size) {
     const slice = ctx.messages.slice(i,i+size);
     const batch = slice.filter(m=>typeof labels[m.id]!=="string");
@@ -92,7 +101,15 @@ export async function analyze(ctx) {
       前文:ctx.messages.slice(Math.max(i-5,0),i).map(row),
       消息:batch.map((m,j)=>({编号:j+1,...row(m)}))
     };
-    const part = parseBatch(await ctx.ask("topics-v1", instruction, data), batch);
+    let part;
+    try {
+      part = parseBatch(await ctx.ask("topics-v1", instruction, data), batch);
+      consecutive = 0;
+    } catch (error) {
+      if (!providerFailure(error) || ++consecutive >= 3) throw error;
+      ctx.progress("话题语义分类 · 服务拒绝了 "+batch.length+" 条消息的批次，跳过并继续");
+      continue;
+    }
     const reverse=new Map([...aliases].map(([id,name])=>[name,id]));
     Object.assign(labels, part.labels);
     for(const [id,name] of Object.entries(part.labels))if(hasMemberRefs(name))labelRefs[id]=captureRefs(reverse,name);

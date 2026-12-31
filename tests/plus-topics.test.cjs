@@ -49,3 +49,28 @@ test("分批保留上下文，成员筛选后趋势与总数一致",async()=>{
   assert.equal(s.events[0].source.user,"a");
   assert.equal(s.events[0].participants.size,1);
 });
+
+test("被服务持续拒绝的批次跳过不阻断，非服务类错误照常中止",async()=>{
+  const {analyze}=await lib;
+  const extended=messages.concat(Array.from({length:69},(_,i)=>({
+    id:"x"+i,time:(51+i)*60000,user:(51+i)%2?"a":"b",text:"聚餐 电影"})));
+  const rejected=Object.assign(new Error("provider-error: 服务返回 HTTP 400"),
+    {serverMessage:"provider-error: 服务返回 HTTP 400"});
+  const seen=[];
+  const ai=await analyze({messages:extended,progress(){},async ask(key,instruction,data){
+    seen.push(data.消息.length);
+    if (seen.length===1) throw rejected;
+    const ids=data.消息.map(m=>m.编号);
+    return {topics:[{name:"生活",ids}],events:[]};
+  }});
+  assert.deepEqual(seen,[96,24]);
+  assert.equal(Object.keys(ai.labels).length,24);
+  let consecutiveFailures=0;
+  const large=extended.concat(Array.from({length:180},(_,i)=>({
+    id:"y"+i,time:(120+i)*60000,user:i%2?"a":"b",text:"聚餐 电影"})));
+  await assert.rejects(analyze({messages:large,progress(){},async ask(){
+    consecutiveFailures++;
+    throw rejected;
+  }}),/provider-error/);
+  assert.equal(consecutiveFailures,3);
+});
