@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import time
 
 from node_analysis import fix_surrogates
 
@@ -25,6 +26,14 @@ SUMMARY_INSTRUCTION = ("请把以下群聊文化背景资料提炼为一份不�
 
 # The summary batch itself must not carry the background (it summarizes it).
 NO_BACKGROUND_KEYS = (SUMMARY_KEY,)
+
+# Provider-side transient failures (the worker reports the connector code, the
+# provider message is dropped) deserve a bounded backoff so a long run does not
+# die on one 5xx between batches.
+TRANSIENT_MODEL_ERRORS = frozenset({"provider-error", "rate-limit", "network", "timeout",
+                                    "empty-response", "output-truncated"})
+MODEL_RETRY_MAX = 2
+MODEL_RETRY_SECONDS = 5
 
 
 def model_safe(value):
@@ -209,8 +218,19 @@ def _generate(backend, request, scope, store, source, config, key, revision, epo
                     ceiling = max(4096, min(32768, int(config["contextTokens"]) // 2))
                 else:
                     ceiling = None
-                response = worker.model_generate(config["protocol"], config["baseUrl"], key,
-                                             config["model"], SYSTEM + instruction, prompt, ceiling)
+                # Long runs cross many provider calls; one transient 5xx or rate
+                # limit must not kill the whole batch. Bounded backoff on the
+                # worker's transient error codes only — identity and source
+                # changes raise straight through.
+                for attempt in range(MODEL_RETRY_MAX + 1):
+                    try:
+                        response = worker.model_generate(config["protocol"], config["baseUrl"], key,
+                                                     config["model"], SYSTEM + instruction, prompt, ceiling)
+                        break
+                    except RuntimeError as exc:
+                        if str(exc) not in TRANSIENT_MODEL_ERRORS or attempt == MODEL_RETRY_MAX:
+                            raise
+                        time.sleep(MODEL_RETRY_SECONDS * (attempt + 1))
         result = parse_model_json(response["text"])
         with backend.api_lock:
             validate()

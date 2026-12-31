@@ -1,8 +1,10 @@
 """Lone UTF-16 surrogates from UI-side slicing must never reach the worker stdin or digests."""
 import json
 import unittest
+from unittest.mock import Mock, patch
 
-from group_plus import model_safe, parse_model_json
+import test_api_insights
+from group_plus import analyze, model_safe, parse_model_json
 from node_analysis import fix_surrogates
 
 
@@ -86,6 +88,39 @@ class ParseModelJsonRepairTests(unittest.TestCase):
         broken = r'{"topics":[],"note":"路径 C:\\Users 与引号"混用","ok":true}'
         result = parse_model_json(broken)
         self.assertTrue(result["ok"])
+
+
+class TransientRetryTests(unittest.TestCase):
+    setUp = test_api_insights.ApiInsightTests.setUp
+    activate = test_api_insights.ApiInsightTests.activate
+
+    def body(self):
+        return dict(account=self.source.account, user="g@chatroom", key="network",
+                    instruction="总结", data=["x"], approved=True,
+                    sourceId=self.activate()["sourceId"])
+
+    def test_transient_provider_error_retries_then_succeeds(self):
+        generate = self.analyzer.model_generate = Mock(side_effect=[
+            RuntimeError("provider-error"), RuntimeError("rate-limit"),
+            {"text": '{"summary":"合成"}'}])
+        with patch("group_plus.time.sleep") as slept:
+            self.assertEqual(analyze(self.backend, self.body()), {"summary": "合成"})
+        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(slept.call_count, 2)
+
+    def test_persistent_transient_error_raises_after_bounded_attempts(self):
+        self.analyzer.model_generate = Mock(side_effect=RuntimeError("provider-error"))
+        with patch("group_plus.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                analyze(self.backend, self.body())
+
+    def test_identity_changes_raise_through_without_retry(self):
+        generate = self.analyzer.model_generate = Mock(side_effect=RuntimeError("model-source-changed"))
+        with patch("group_plus.time.sleep") as slept:
+            with self.assertRaises(RuntimeError):
+                analyze(self.backend, self.body())
+        self.assertEqual(generate.call_count, 1)
+        slept.assert_not_called()
 
 
 if __name__ == "__main__":
