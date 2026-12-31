@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from group_plus import model_safe
+from group_plus import model_safe, parse_model_json
 from node_analysis import fix_surrogates
 
 
@@ -59,6 +59,33 @@ class ModelSafeTests(unittest.TestCase):
     def test_keys_and_numbers_untouched(self):
         cleaned = model_safe({"a\"b": 1, "list": [2, None, True]})
         self.assertEqual(cleaned, {"a\"b": 1, "list": [2, None, True]})
+
+
+class ParseModelJsonRepairTests(unittest.TestCase):
+    def test_real_world_unescaped_quote_summary_is_repaired(self):
+        # The reported failure: summary quoting chat phrases with raw '"'.
+        broken = ('{"topics":[{"name":"消费与购物","ids":[3,4]}],"events":[{"title":"漂亮饭",'
+                  '"summary":"成员1在万象城吃了一个"很恶心"的漂亮饭并决定下周结伴。",'
+                  '"ids":[83,84],"quote":83}]}')
+        result = parse_model_json(broken)
+        self.assertEqual(result["topics"][0]["name"], "消费与购物")
+        self.assertIn('"很恶心"', result["events"][0]["summary"])
+
+    def test_proper_json_is_not_touched_by_repair(self):
+        good = '{"topics":[{"name":"日常","ids":[1,2]}],"events":[]}'
+        self.assertEqual(parse_model_json(good)["topics"][0]["ids"], [1, 2])
+
+    def test_truly_truncated_output_still_raises_with_tail(self):
+        raw = '{"topics":[{"name":"其他","ids":[' + ",".join(str(i) for i in range(1, 150)) + ",1"
+        with self.assertRaises(ValueError) as caught:
+            parse_model_json(raw)
+        self.assertIn("尾部", str(caught.exception))
+        self.assertIn("共", str(caught.exception))
+
+    def test_repair_keeps_nested_escapes_intact(self):
+        broken = r'{"topics":[],"note":"路径 C:\\Users 与引号"混用","ok":true}'
+        result = parse_model_json(broken)
+        self.assertTrue(result["ok"])
 
 
 if __name__ == "__main__":

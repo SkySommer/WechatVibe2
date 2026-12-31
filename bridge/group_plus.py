@@ -45,6 +45,44 @@ def model_safe(value):
     return value
 
 
+def _escape_content_quotes(text):
+    """Escape raw '"' that sit inside string values of otherwise-valid JSON.
+
+    Weak models quote chat phrases with ASCII marks inside summary strings
+    (成员表示"很恶心"), which no prompt can fully prevent. A quote is closing
+    when the next meaningful character is structural (,}]:); anything else is
+    content and gets escaped. Backslash pairs pass through untouched.
+    """
+    out = []
+    in_string = False
+    index, size = 0, len(text)
+    while index < size:
+        ch = text[index]
+        if in_string and ch == "\\":
+            out.append(text[index:index + 2])
+            index += 2
+            continue
+        if ch != '"':
+            out.append(ch)
+            index += 1
+            continue
+        if not in_string:
+            in_string = True
+            out.append(ch)
+            index += 1
+            continue
+        lookahead = index + 1
+        while lookahead < size and text[lookahead] in " \t\r\n":
+            lookahead += 1
+        if lookahead >= size or text[lookahead] in ",}]:":
+            in_string = False
+            out.append(ch)
+        else:
+            out.append('\\"')
+        index += 1
+    return "".join(out)
+
+
 def parse_model_json(raw):
     """Tolerant JSON extraction for model output (think tags, fences, prose wrap)."""
     raw = (raw or "").strip()
@@ -61,11 +99,18 @@ def parse_model_json(raw):
         start = min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=-1)
         end = max(raw.rfind("}"), raw.rfind("]"))
         if 0 <= start < end:
+            span = raw[start:end + 1]
             try:
-                result = json.loads(raw[start:end + 1])
+                result = json.loads(span)
             except ValueError as exc:
                 load_error = str(exc)
-                result = None
+                # Content-quote repair: the reported real-world failure is a
+                # summary quoting chat phrases with unescaped '"' characters.
+                try:
+                    result = json.loads(_escape_content_quotes(span))
+                    load_error = None
+                except ValueError:
+                    result = None
     if not isinstance(result, dict) or not result:
         brief = re.sub(r"\s+", " ", raw)
         # The tail separates output truncation (cut mid-array) from model syntax
