@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import test_api_insights
 from group_plus import analyze, model_safe, parse_model_json
-from node_analysis import fix_surrogates
+from node_analysis import ModelWorkerError, fix_surrogates
 
 
 class FixSurrogatesTests(unittest.TestCase):
@@ -101,18 +101,21 @@ class TransientRetryTests(unittest.TestCase):
 
     def test_transient_provider_error_retries_then_succeeds(self):
         generate = self.analyzer.model_generate = Mock(side_effect=[
-            RuntimeError("provider-error"), RuntimeError("rate-limit"),
+            ModelWorkerError("provider-error", "服务返回 HTTP 502"),
+            ModelWorkerError("rate-limit", "服务返回 HTTP 429"),
             {"text": '{"summary":"合成"}'}])
         with patch("group_plus.time.sleep") as slept:
             self.assertEqual(analyze(self.backend, self.body()), {"summary": "合成"})
         self.assertEqual(generate.call_count, 3)
         self.assertEqual(slept.call_count, 2)
 
-    def test_persistent_transient_error_raises_after_bounded_attempts(self):
-        self.analyzer.model_generate = Mock(side_effect=RuntimeError("provider-error"))
+    def test_persistent_transient_error_raises_with_provider_cause(self):
+        self.analyzer.model_generate = Mock(side_effect=ModelWorkerError(
+            "provider-error", "服务返回 HTTP 400"))
         with patch("group_plus.time.sleep"):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(RuntimeError) as caught:
                 analyze(self.backend, self.body())
+        self.assertIn("HTTP 400", str(caught.exception))
 
     def test_identity_changes_raise_through_without_retry(self):
         generate = self.analyzer.model_generate = Mock(side_effect=RuntimeError("model-source-changed"))

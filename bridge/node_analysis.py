@@ -21,6 +21,15 @@ from profile_signals import validate_style_evidence
 from portrait_contracts import valid_mbti_basis, valid_portrait_evidence
 
 
+class ModelWorkerError(RuntimeError):
+    """Worker-reported failure: the connector code plus its human-readable cause."""
+
+    def __init__(self, code, message=""):
+        super().__init__(f"{code}: {message}" if message else code)
+        self.code = code
+        self.message = message
+
+
 def fix_surrogates(value):
     """Replace unpaired UTF-16 surrogates with U+FFFD across a payload tree.
 
@@ -310,7 +319,8 @@ class NodeAnalysis:
                     self.expired_request_ids.clear()
                 raise RuntimeError("timeout" if self.api_only else "analysis process timeout or exited")
             if response.get("error"):
-                raise RuntimeError(str(response["error"]))
+                raise ModelWorkerError(str(response["error"]),
+                                       str(response.get("message") or ""))
             if response.get("analysisVersion") != version:
                 raise RuntimeError("analysis response version mismatch")
             return response, version

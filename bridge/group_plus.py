@@ -221,14 +221,16 @@ def _generate(backend, request, scope, store, source, config, key, revision, epo
                 # Long runs cross many provider calls; one transient 5xx or rate
                 # limit must not kill the whole batch. Bounded backoff on the
                 # worker's transient error codes only — identity and source
-                # changes raise straight through.
+                # changes raise straight through. The exhausted error keeps the
+                # provider cause ("...: 服务返回 HTTP nnn") for the UI.
                 for attempt in range(MODEL_RETRY_MAX + 1):
                     try:
                         response = worker.model_generate(config["protocol"], config["baseUrl"], key,
                                                      config["model"], SYSTEM + instruction, prompt, ceiling)
                         break
                     except RuntimeError as exc:
-                        if str(exc) not in TRANSIENT_MODEL_ERRORS or attempt == MODEL_RETRY_MAX:
+                        code = getattr(exc, "code", None) or str(exc)
+                        if code not in TRANSIENT_MODEL_ERRORS or attempt == MODEL_RETRY_MAX:
                             raise
                         time.sleep(MODEL_RETRY_SECONDS * (attempt + 1))
         result = parse_model_json(response["text"])
